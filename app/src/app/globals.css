@@ -897,6 +897,119 @@ summary.disclosure:focus-visible {
   }
 }
 
+/* ---------- admin metrics ---------- */
+.metrics-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--mist);
+  border: 1px solid var(--line);
+}
+.metrics-tabs a {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 14.5px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.metrics-tabs a.on {
+  background: var(--white);
+  color: var(--blue);
+  box-shadow: 0 1px 3px rgba(15, 27, 61, 0.12);
+}
+.metrics-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.metrics-dates .field {
+  width: 180px;
+}
+.metrics-dates .input {
+  height: 44px;
+}
+.metrics-dates .help {
+  flex-basis: 100%;
+}
+.metrics-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 24px;
+}
+.metrics-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--mist);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.metrics-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--blue-soft), var(--blue));
+}
+.metrics-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+.metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+.metrics-table th,
+.metrics-table td {
+  padding: 10px 16px;
+  text-align: left;
+  border-bottom: 1px solid var(--line-2);
+  white-space: nowrap;
+}
+.metrics-table thead th {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-3);
+  background: var(--mist);
+}
+.metrics-table tbody th {
+  font-weight: 600;
+}
+.metrics-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.metrics-cell .mono {
+  min-width: 2.5ch;
+  text-align: right;
+}
+.metrics-mini {
+  width: 80px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+.metrics-mini span {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+}
+.metrics-more {
+  padding: 18px 24px;
+}
+.metrics-more summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
 
 /* =====================================================================
    Sky-glass theme: soft sky background with blurred orbs, frosted cards,

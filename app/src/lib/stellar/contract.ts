@@ -209,7 +209,20 @@ export function checkSignedCancel(c: ChainConfig, signedXdr: string, a: CancelAr
 
 // ---------- submit ----------
 
-export type Submitted = { hash: string; ledger: number; returnValue?: unknown };
+export type Submitted = { hash: string; ledger: number; returnValue?: unknown; feeStroops?: number };
+
+/** Fee charged for a confirmed transaction, in stroops, if the result says. */
+function feeCharged(result: xdr.TransactionResult | undefined): number | undefined {
+  try {
+    // Newer SDKs expose feeCharged as a bigint field, older ones as a method.
+    const raw: unknown = (result as unknown as { feeCharged?: unknown } | undefined)?.feeCharged;
+    const value = typeof raw === "function" ? (raw as () => unknown).call(result) : raw;
+    const fee = Number(value?.toString());
+    return Number.isFinite(fee) && fee >= 0 ? fee : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Send a signed transaction and wait (up to ~40s) for the result. */
 export async function submitAndWait(c: ChainConfig, tx: Transaction): Promise<Submitted> {
@@ -225,6 +238,7 @@ export async function submitAndWait(c: ChainConfig, tx: Transaction): Promise<Su
       hash: sent.hash,
       ledger: final.ledger,
       returnValue: final.returnValue ? scValToNative(final.returnValue) : undefined,
+      feeStroops: feeCharged(final.resultXdr),
     };
   }
   if (final.status === rpc.Api.GetTransactionStatus.FAILED) {
