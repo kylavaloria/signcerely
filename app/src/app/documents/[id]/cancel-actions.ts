@@ -11,6 +11,7 @@ import {
   submitAndWait,
 } from "@/lib/stellar/contract";
 import { db } from "@/lib/supabase";
+import { recordFee } from "@/lib/tx-fees";
 
 type Fail = { ok: false; error: string; needsFunds?: boolean };
 
@@ -53,7 +54,9 @@ export async function submitCancel(documentId: string, signedXdr: string, reason
   let hash: string;
   try {
     const c = chainConfigFromEnv();
-    hash = (await submitAndWait(c, checkSignedCancel(c, signedXdr, { sender: found.wallet, chainDocId: found.doc.chain_doc_id }))).hash;
+    const sub = await submitAndWait(c, checkSignedCancel(c, signedXdr, { sender: found.wallet, chainDocId: found.doc.chain_doc_id }));
+    hash = sub.hash;
+    await recordFee(sub);
   } catch (e) {
     console.error("submitCancel failed", e);
     const msg = e instanceof Error ? e.message : "";

@@ -21,6 +21,7 @@ import {
   type SignArgs,
 } from "@/lib/stellar/contract";
 import { db } from "@/lib/supabase";
+import { recordFee } from "@/lib/tx-fees";
 
 const SIG_BUCKET = "signatures";
 const MAX_SIG_BYTES = 1024 * 1024;
@@ -218,7 +219,9 @@ export async function submitSign(signerId: string, signedXdr: string): Promise<{
   try {
     const c = chainConfigFromEnv();
     const args = await signArgsFor(a, wallet, a.signer.signature_image_hash, finalHash);
-    hash = (await submitAndWait(c, checkSignedSign(c, signedXdr, args))).hash;
+    const sub = await submitAndWait(c, checkSignedSign(c, signedXdr, args));
+    hash = sub.hash;
+    await recordFee(sub);
   } catch (e) {
     console.error("submitSign failed", e);
     const msg = e instanceof Error ? e.message : "";
@@ -317,7 +320,9 @@ export async function submitDecline(signerId: string, signedXdr: string, reason:
   let hash: string;
   try {
     const c = chainConfigFromEnv();
-    hash = (await submitAndWait(c, checkSignedDecline(c, signedXdr, await declineArgs(a, wallet)))).hash;
+    const sub = await submitAndWait(c, checkSignedDecline(c, signedXdr, await declineArgs(a, wallet)));
+    hash = sub.hash;
+    await recordFee(sub);
   } catch (e) {
     console.error("submitDecline failed", e);
     const msg = e instanceof Error ? e.message : "";

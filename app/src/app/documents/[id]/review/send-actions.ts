@@ -16,6 +16,7 @@ import {
   type CreateArgs,
 } from "@/lib/stellar/contract";
 import { db } from "@/lib/supabase";
+import { recordFee } from "@/lib/tx-fees";
 
 type Fail = { ok: false; error: string; needsFunds?: boolean };
 
@@ -89,7 +90,9 @@ export async function submitSend(
   let hash: string;
   try {
     const tx = checkSignedCreate(c, signedXdr, args);
-    hash = (await submitAndWait(c, tx)).hash;
+    const sub = await submitAndWait(c, tx);
+    hash = sub.hash;
+    await recordFee(sub);
   } catch (e) {
     console.error("submitSend failed", e);
     const msg = e instanceof Error ? e.message : "";
