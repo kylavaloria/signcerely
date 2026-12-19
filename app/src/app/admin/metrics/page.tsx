@@ -2,7 +2,19 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
-import { avgFeeXlm, computeBuckets, computeTotals, excludeWallets, sprintProgress, type Bucket, type Period } from "@/lib/metrics";
+import {
+  MAX_BUCKETS,
+  avgFeeXlm,
+  bucketKeysBetween,
+  computeBuckets,
+  computeBucketsFor,
+  computeTotals,
+  excludeWallets,
+  parseRange,
+  sprintProgress,
+  type Bucket,
+  type Period,
+} from "@/lib/metrics";
 import { backfillFees, isAdmin, loadMetricsInput, sprintStart, testWallets } from "@/lib/metrics-data";
 import { requireUser } from "@/lib/profile";
 import { noIndex } from "@/lib/site";
@@ -19,21 +31,27 @@ const PERIODS: { value: Period; label: string }[] = [
 ];
 
 const xlm = (v: number | null) => (v === null ? "—" : `${v.toFixed(v < 0.01 ? 5 : 4)} XLM`);
+const fmtYmd = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const fmtDate = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
 
-export default async function MetricsPage({ searchParams }: { searchParams: Promise<{ period?: string; tests?: string }> }) {
+export default async function MetricsPage({ searchParams }: { searchParams: Promise<{ period?: string; tests?: string; from?: string; to?: string }> }) {
   const user = await requireUser();
   if (!isAdmin(user.wallet_address)) notFound();
 
   const sp = await searchParams;
   const period: Period = sp.period === "week" || sp.period === "month" ? sp.period : "day";
   const includeTests = sp.tests === "include";
-  const href = (p: Partial<{ period: Period; tests: boolean }>) => {
+  const range = parseRange(sp.from, sp.to);
+  const href = (p: Partial<{ period: Period; tests: boolean; clearDates: boolean }>) => {
     const q = new URLSearchParams();
     const per = p.period ?? period;
     const inc = p.tests ?? includeTests;
     if (per !== "day") q.set("period", per);
     if (inc) q.set("tests", "include");
+    if (range && !p.clearDates) {
+      q.set("from", range.from);
+      q.set("to", range.to);
+    }
     const s = q.toString();
     return `/admin/metrics${s ? `?${s}` : ""}`;
   };
@@ -43,8 +61,10 @@ export default async function MetricsPage({ searchParams }: { searchParams: Prom
   const tests = testWallets();
   const input = includeTests ? raw : excludeWallets(raw, tests);
   const now = new Date();
-  const buckets = computeBuckets(input, period, now);
-  const allTime = computeTotals(input);
+  const rangeKeys = range ? bucketKeysBetween(period, range) : null;
+  const buckets = range && rangeKeys ? computeBucketsFor(input, period, rangeKeys, range) : computeBuckets(input, period, now);
+  const allTime = computeTotals(input, undefined, range ?? undefined);
+  const capped = !!rangeKeys && rangeKeys.length >= MAX_BUCKETS;
   const startYmd = sprintStart();
   const sprint = startYmd ? sprintProgress(startYmd, now) : null;
   const sinceStart = sprint ? computeTotals(input, sprint.start) : null;
@@ -84,6 +104,32 @@ export default async function MetricsPage({ searchParams }: { searchParams: Prom
               : "No test wallets set (METRICS_TEST_WALLETS)."}
         </p>
 
+        <form className="metrics-dates" action="/admin/metrics" method="get">
+          {period !== "day" ? <input type="hidden" name="period" value={period} /> : null}
+          {includeTests ? <input type="hidden" name="tests" value="include" /> : null}
+          <label className="field">
+            <span className="label">From</span>
+            <input className="input" type="date" name="from" defaultValue={range?.from ?? ""} />
+          </label>
+          <label className="field">
+            <span className="label">To</span>
+            <input className="input" type="date" name="to" defaultValue={range?.to ?? ""} />
+          </label>
+          <button className="btn btn-primary" type="submit">
+            Apply
+          </button>
+          {range ? (
+            <Link className="btn btn-ghost" href={href({ clearDates: true })}>
+              Clear dates
+            </Link>
+          ) : null}
+          <span className="help">
+            {range
+              ? `Showing ${fmtYmd(range.from)} – ${fmtYmd(range.to)}.${capped ? ` Only the latest ${MAX_BUCKETS} rows are shown.` : ""}`
+              : `No dates picked: showing the last ${period === "day" ? "30 days" : "12 " + (period === "week" ? "weeks" : "months")}.`}
+          </span>
+        </form>
+
         <section className="card" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 18 }}>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>
             <h2 className="h" style={{ fontSize: 22, fontWeight: 700 }}>
@@ -105,10 +151,10 @@ export default async function MetricsPage({ searchParams }: { searchParams: Prom
           ) : null}
         </section>
 
-        <section className="metrics-tiles" aria-label="All-time totals">
-          <Tile label="Sign-ups" value={allTime.signups} />
-          <Tile label="Documents signed" value={allTime.docsSigned} />
-          <Tile label="Testnet transactions" value={allTime.txs} />
+        <section className="metrics-tiles" aria-label={range ? "Totals for the picked dates" : "All-time totals"}>
+          <Tile label={range ? "Sign-ups (picked dates)" : "Sign-ups (all time)"} value={allTime.signups} />
+          <Tile label={range ? "Documents signed (picked dates)" : "Documents signed (all time)"} value={allTime.docsSigned} />
+          <Tile label={range ? "Testnet transactions (picked dates)" : "Testnet transactions (all time)"} value={allTime.txs} />
           <Tile
             label="Avg fee per transaction"
             value={xlm(avgFeeXlm(allTime.feeStroops, allTime.feeKnown))}

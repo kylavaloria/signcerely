@@ -922,6 +922,21 @@ summary.disclosure:focus-visible {
   color: var(--blue);
   box-shadow: 0 1px 3px rgba(15, 27, 61, 0.12);
 }
+.metrics-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.metrics-dates .field {
+  width: 180px;
+}
+.metrics-dates .input {
+  height: 44px;
+}
+.metrics-dates .help {
+  flex-basis: 100%;
+}
 .metrics-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

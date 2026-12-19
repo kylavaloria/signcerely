@@ -79,6 +79,46 @@ export function bucketKeys(period: Period, now: Date, count: number): string[] {
 
 export const DEFAULT_COUNTS: Record<Period, number> = { day: 30, week: 12, month: 12 };
 
+/** Most buckets one table may show, so a huge range can't freeze the page. */
+export const MAX_BUCKETS = 400;
+
+const isYmd = (v: string | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+
+/** Start of a Philippine calendar day, as a real instant. */
+export function phDayStart(ymd: string): Date {
+  return new Date(Date.parse(`${ymd}T00:00:00Z`) - OFFSET_MS);
+}
+
+export type Range = { from: string; to: string };
+
+/**
+ * A date range from the page's From/To pickers (YYYY-MM-DD, Philippine
+ * dates). Missing or invalid values give null; reversed dates are swapped.
+ */
+export function parseRange(from: string | undefined, to: string | undefined): Range | null {
+  if (!isYmd(from) && !isYmd(to)) return null;
+  const a = isYmd(from) ? from : (to as string);
+  const b = isYmd(to) ? to : (from as string);
+  return a <= b ? { from: a, to: b } : { from: b, to: a };
+}
+
+/** Every bucket key that overlaps the range, oldest first (capped at MAX_BUCKETS, keeping the newest). */
+export function bucketKeysBetween(period: Period, range: Range): string[] {
+  const keys: string[] = [];
+  const end = bucketKey(phDayStart(range.to), period);
+  let d = phDayStart(range.from);
+  let key = bucketKey(d, period);
+  while (key <= end) {
+    keys.push(key);
+    // Step at least a day, then move to the next bucket.
+    do {
+      d = new Date(d.getTime() + DAY_MS);
+    } while (bucketKey(d, period) === key);
+    key = bucketKey(d, period);
+  }
+  return keys.slice(-MAX_BUCKETS);
+}
+
 /**
  * One row per transaction hash. Several events can share a hash (the last
  * signature also completes the document); keep the earliest time and the
@@ -130,7 +170,18 @@ export function invitedFirstActions(txs: Tx[]): Map<string, string> {
 }
 
 export function computeBuckets(input: MetricsInput, period: Period, now: Date, count = DEFAULT_COUNTS[period]): Bucket[] {
-  const keys = bucketKeys(period, now, count);
+  return computeBucketsFor(input, period, bucketKeys(period, now, count));
+}
+
+/**
+ * Counts for the given buckets. With a range, events outside it are left
+ * out even when their week or month overlaps the range.
+ */
+export function computeBucketsFor(input: MetricsInput, period: Period, keys: string[], range?: Range): Bucket[] {
+  // "First action" must look at all history, not just the range.
+  const invitedFirst = invitedFirstActions(uniqueTxs(input.txEvents));
+  const inRange = range ? rangeTest(range) : () => true;
+  if (range) input = clipToRange(input, range);
   const rows = new Map<string, Bucket>(
     keys.map((key) => [
       key,
@@ -164,7 +215,8 @@ export function computeBuckets(input: MetricsInput, period: Period, now: Date, c
     }
   }
   for (const [key, wallets] of active) rows.get(key)!.activeUsers = wallets.size;
-  for (const firstAt of invitedFirstActions(txs).values()) {
+  for (const firstAt of invitedFirst.values()) {
+    if (!inRange(firstAt)) continue;
     const b = at(firstAt);
     if (b) b.invitedUsers++;
   }
@@ -182,7 +234,31 @@ export type Totals = {
 };
 
 /** All-time totals, or since `from` when given. */
-export function computeTotals(input: MetricsInput, from?: Date): Totals {
+function rangeTest(range: Range): (iso: string) => boolean {
+  const start = phDayStart(range.from).getTime();
+  const end = phDayStart(range.to).getTime() + DAY_MS;
+  return (iso) => {
+    const t = Date.parse(iso);
+    return t >= start && t < end;
+  };
+}
+
+/** Keep only events inside the range (Philippine dates, both ends included). */
+export function clipToRange(input: MetricsInput, range: Range): MetricsInput {
+  const inside = rangeTest(range);
+  return {
+    profiles: input.profiles.filter((p) => inside(p.created_at)),
+    completedDocs: input.completedDocs.filter((d) => inside(d.completed_at)),
+    txEvents: input.txEvents.filter((e) => inside(e.created_at)),
+    fees: input.fees,
+  };
+}
+
+/** All-time totals, since `from` when given, or only inside `range`. */
+export function computeTotals(input: MetricsInput, from?: Date, range?: Range): Totals {
+  const allTxs = uniqueTxs(input.txEvents);
+  const inRange = range ? rangeTest(range) : () => true;
+  if (range) input = clipToRange(input, range);
   const after = (iso: string) => !from || Date.parse(iso) >= from.getTime();
   const txs = uniqueTxs(input.txEvents).filter((t) => after(t.at));
   let feeStroops = 0;
@@ -194,7 +270,6 @@ export function computeTotals(input: MetricsInput, from?: Date): Totals {
       feeKnown++;
     }
   }
-  const allTxs = uniqueTxs(input.txEvents);
   return {
     signups: input.profiles.filter((p) => after(p.created_at)).length,
     docsSigned: input.completedDocs.filter((d) => after(d.completed_at)).length,
@@ -202,7 +277,7 @@ export function computeTotals(input: MetricsInput, from?: Date): Totals {
     feeStroops,
     feeKnown,
     activeUsers: new Set(txs.map((t) => t.wallet).filter(Boolean)).size,
-    invitedUsers: [...invitedFirstActions(allTxs).values()].filter(after).length,
+    invitedUsers: [...invitedFirstActions(allTxs).values()].filter((t) => after(t) && inRange(t)).length,
   };
 }
 

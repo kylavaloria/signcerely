@@ -3,7 +3,10 @@ import {
   avgFeeXlm,
   bucketKey,
   bucketKeys,
+  bucketKeysBetween,
   computeBuckets,
+  computeBucketsFor,
+  parseRange,
   computeTotals,
   excludeWallets,
   parseWallets,
@@ -106,5 +109,26 @@ describe("helpers", () => {
   });
   it("parses wallet lists", () => {
     expect(parseWallets(`${A}, ${B}\nbad`)).toEqual(new Set([A, B]));
+  });
+});
+
+describe("date ranges", () => {
+  it("parses and orders ranges", () => {
+    expect(parseRange("2026-12-19", "2026-12-01")).toEqual({ from: "2026-12-01", to: "2026-12-19" });
+    expect(parseRange("2026-12-05", undefined)).toEqual({ from: "2026-12-05", to: "2026-12-05" });
+    expect(parseRange("", "bad")).toBeNull();
+  });
+  it("lists buckets that overlap the range", () => {
+    expect(bucketKeysBetween("day", { from: "2026-12-30", to: "2027-01-02" })).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+    expect(bucketKeysBetween("week", { from: "2026-12-16", to: "2026-12-29" })).toEqual(["2026-12-14", "2026-12-21", "2026-12-28"]);
+    expect(bucketKeysBetween("month", { from: "2026-11-30", to: "2027-01-01" })).toEqual(["2026-11", "2026-12", "2027-01"]);
+  });
+  it("counts only inside the range, but judges invites on all history", () => {
+    const range = { from: "2026-12-19", to: "2026-12-19" };
+    const rows = computeBucketsFor(input, "week", bucketKeysBetween("week", range), range);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ signups: 2, txs: 2, invitedUsers: 2 });
+    // A's first action was "created" on Dec 18, so a Dec 18 range has no invite sign-ups.
+    expect(computeTotals(input, undefined, { from: "2026-12-18", to: "2026-12-18" })).toMatchObject({ signups: 1, txs: 1, invitedUsers: 0 });
   });
 });
