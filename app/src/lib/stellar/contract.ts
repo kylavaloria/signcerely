@@ -31,6 +31,28 @@ export function chainConfigFromEnv(): ChainConfig {
 
 export const server = (c: ChainConfig) => new rpc.Server(c.rpcUrl, { allowHttp: c.rpcUrl.startsWith("http://") });
 
+/**
+ * Bulk send and the signing queue build several transactions up front so the
+ * wallet can approve them back to back. Each one then needs the next sequence
+ * number in line: the `offset`-th transaction after the account's current one.
+ * They're still submitted one at a time, in that order.
+ */
+export async function sourceAccount(s: rpc.Server, address: string, offset = 0): Promise<Account> {
+  const account = await s.getAccount(address);
+  if (!offset) return account;
+  return new Account(address, sequenceAfter(account.sequenceNumber(), offset));
+}
+
+/** The sequence number `offset` places after `current` (the builder adds 1 more when it builds). */
+export function sequenceAfter(current: string, offset: number): string {
+  return (BigInt(current) + BigInt(offset)).toString();
+}
+
+/** Later transactions in a row wait for the earlier ones, so they stay valid longer. */
+export function timeoutFor(offset = 0): number {
+  return 300 + offset * 30;
+}
+
 const bytes = (hex: string) => xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
 
 /** Contract error numbers (see contracts/signing/src/lib.rs) → plain words. */
@@ -81,12 +103,12 @@ function createScArgs(a: CreateArgs): xdr.ScVal[] {
 }
 
 /** Build and simulate `create`; returns the transaction XDR for the sender's wallet to sign. */
-export async function buildCreateTx(c: ChainConfig, a: CreateArgs): Promise<string> {
+export async function buildCreateTx(c: ChainConfig, a: CreateArgs, offset = 0): Promise<string> {
   const s = server(c);
-  const account = await s.getAccount(a.sender);
+  const account = await sourceAccount(s, a.sender, offset);
   const tx = new TransactionBuilder(account, { fee: "100000", networkPassphrase: c.networkPassphrase })
     .addOperation(new Contract(c.contractId).call("create", ...createScArgs(a)))
-    .setTimeout(300)
+    .setTimeout(timeoutFor(offset))
     .build();
   return (await s.prepareTransaction(tx)).toXDR();
 }
@@ -153,12 +175,12 @@ export function checkSignedSign(c: ChainConfig, signedXdr: string, a: SignArgs):
   return checkSignedCall(c, signedXdr, a.signer, "sign", signScArgs(a));
 }
 
-export async function buildSignTx(c: ChainConfig, a: SignArgs): Promise<string> {
+export async function buildSignTx(c: ChainConfig, a: SignArgs, offset = 0): Promise<string> {
   const s = server(c);
-  const account = await s.getAccount(a.signer);
+  const account = await sourceAccount(s, a.signer, offset);
   const tx = new TransactionBuilder(account, { fee: "100000", networkPassphrase: c.networkPassphrase })
     .addOperation(new Contract(c.contractId).call("sign", ...signScArgs(a)))
-    .setTimeout(300)
+    .setTimeout(timeoutFor(offset))
     .build();
   return (await s.prepareTransaction(tx)).toXDR();
 }

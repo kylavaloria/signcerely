@@ -153,6 +153,8 @@ async function signArgsFor(a: Access, wallet: string, imageHash: string, finalHa
 export async function prepareSign(
   signerId: string,
   input: { pngBase64: string; kind: "drawn" | "uploaded"; saveToProfile: boolean },
+  /** Position in the signing queue's run (see sourceAccount); 0 for a single document. */
+  offset = 0,
 ): Promise<{ ok: true; xdr: string; last: boolean } | Fail> {
   const ready = await readyToSign(signerId);
   if ("ok" in ready) return ready;
@@ -194,7 +196,8 @@ export async function prepareSign(
       finalHash = await prepareFinalCopy(a, wallet, png, profile?.full_name ?? a.signer.invited_name, profile?.email ?? a.signer.invited_email);
     }
     const args = await signArgsFor(a, wallet, imageHash, finalHash);
-    return { ok: true, xdr: await buildSignTx(chainConfigFromEnv(), args), last };
+    const off = Number.isInteger(offset) && offset >= 0 && offset < 100 ? offset : 0;
+    return { ok: true, xdr: await buildSignTx(chainConfigFromEnv(), args, off), last };
   } catch (e) {
     console.error("prepareSign failed", e);
     const why = explainChainError(e);

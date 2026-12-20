@@ -107,6 +107,28 @@ function Card({
 }
 
 function SignCard({ t, me }: { t: ToSign; me: string }) {
+  if (t.batch) {
+    const n = t.batch.count;
+    return (
+      <Card
+        tone="sign"
+        title={t.title}
+        badge={<span style={pill("var(--yellow)", "var(--navy)")}>Your sign</span>}
+        details={[
+          ["Sent by", t.senderWallet === me ? "You" : t.senderName],
+          ["Documents", `${n} waiting for you`],
+          ["Signers", t.signers.map((s) => s.invited_name).join(", ") || "—"],
+          ["Signing order", t.inOrder ? "One after another" : "All at once"],
+          ["Received", day(t.invitedAt)],
+        ]}
+        action={
+          <Link className="btn btn-sign" style={actionBtn} href={t.batch.queueId ? `/queue/${t.batch.queueId}` : `/sign/${t.signerId}`}>
+            Sign all {n} <ArrowRight size={16} />
+          </Link>
+        }
+      />
+    );
+  }
   return (
     <Card
       tone="sign"

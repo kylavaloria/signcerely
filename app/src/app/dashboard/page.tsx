@@ -8,6 +8,7 @@ import { requireUser } from "@/lib/profile";
 import { DocumentsView, type DraftItem, type Listed } from "./DocumentsView";
 import { EmailNotice } from "./EmailNotice";
 import { noIndex } from "@/lib/site";
+import { groupBatchesToSign } from "@/lib/batches";
 
 export const metadata: Metadata = { title: "Documents · Signcerely", robots: noIndex };
 
@@ -23,7 +24,7 @@ export default async function DashboardPage({
   const [drafts, sent, toSign, fromOthers] = await Promise.all([
     listDrafts(user.wallet_address),
     listSent(user.wallet_address),
-    listToSign(user.wallet_address, verifiedEmail),
+    listToSign(user.wallet_address, verifiedEmail).then(groupBatchesToSign),
     listFromOthers(user.wallet_address, verifiedEmail),
   ]);
   // "Sent by" choices: me, plus everyone who has sent me something to sign.

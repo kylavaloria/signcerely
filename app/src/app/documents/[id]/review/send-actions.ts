@@ -19,6 +19,9 @@ import {
 import { db } from "@/lib/supabase";
 import { recordFee } from "@/lib/tx-fees";
 
+/** Position in a bulk run (see sourceAccount); anything odd counts as 0. */
+const cleanOffset = (n: number) => (Number.isInteger(n) && n >= 0 && n < 100 ? n : 0);
+
 type Fail = { ok: false; error: string; needsFunds?: boolean };
 
 async function createArgsFor(documentId: string, wallet: string): Promise<CreateArgs | Fail> {
@@ -45,7 +48,7 @@ async function createArgsFor(documentId: string, wallet: string): Promise<Create
 }
 
 /** Step 1: build the `create` transaction for the sender's wallet to approve. */
-export async function prepareSend(documentId: string): Promise<{ ok: true; xdr: string } | Fail> {
+export async function prepareSend(documentId: string, offset = 0): Promise<{ ok: true; xdr: string } | Fail> {
   const session = await getSession();
   if (!session) redirect("/sign-in");
   const c = chainConfigFromEnv();
@@ -54,7 +57,7 @@ export async function prepareSend(documentId: string): Promise<{ ok: true; xdr: 
   const args = await createArgsFor(documentId, session.wallet);
   if ("ok" in args) return args;
   try {
-    return { ok: true, xdr: await buildCreateTx(c, args) };
+    return { ok: true, xdr: await buildCreateTx(c, args, cleanOffset(offset)) };
   } catch (e) {
     console.error("prepareSend failed", e);
     const why = explainChainError(e);

@@ -1,5 +1,6 @@
 import "server-only";
 import { firstEmailSlots } from "./batch-rules";
+import type { ToSign } from "./documents";
 import { appUrl, escapeHtml, layout, sendEmail } from "./email";
 import { decryptSecret, encryptSecret, generateInviteKey } from "./invite-keys";
 import { getProfile } from "./profile";
@@ -277,4 +278,43 @@ export async function emailBatchCompletedIfDone(batchId: string): Promise<void> 
     });
     if (!res.ok) console.warn(`[email] batch completed notice to ${email} not sent: ${res.reason}`);
   }
+}
+
+/**
+ * Dashboard: show the documents from one bulk send that wait on this person as
+ * a single "Sign all" card that opens their signing queue.
+ */
+export async function groupBatchesToSign(list: ToSign[]): Promise<ToSign[]> {
+  const ids = [...new Set(list.map((t) => t.batchId).filter(Boolean) as string[])];
+  if (!ids.length) return list;
+  const [{ data: batches }, { data: invites }] = await Promise.all([
+    db().from("batches").select("id, title").in("id", ids),
+    db().from("batch_invites").select("id, batch_id, invited_email").in("batch_id", ids),
+  ]);
+  const out: ToSign[] = [];
+  const seen = new Map<string, ToSign>();
+  for (const t of list) {
+    if (!t.batchId) {
+      out.push(t);
+      continue;
+    }
+    const key = `${t.batchId}:${t.invitedEmail.toLowerCase()}`;
+    const card = seen.get(key);
+    if (card) {
+      card.batch!.count++;
+      continue;
+    }
+    const queueId =
+      invites?.find((i) => i.batch_id === t.batchId && i.invited_email === t.invitedEmail.toLowerCase())?.id ?? null;
+    const grouped: ToSign = {
+      ...t,
+      title: batches?.find((b) => b.id === t.batchId)?.title ?? t.title,
+      summary: null,
+      batch: { title: t.title, count: 1, queueId },
+    };
+    seen.set(key, grouped);
+    out.push(grouped);
+  }
+  // A "batch" of one is just a document.
+  return out.map((t) => (t.batch && t.batch.count === 1 ? { ...t, title: t.batch.title, batch: undefined } : t));
 }
