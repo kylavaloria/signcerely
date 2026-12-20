@@ -14,10 +14,10 @@ export const metadata: Metadata = { title: "Documents · Signcerely", robots: no
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string; deleted?: string; view?: string; q?: string; from?: string; page?: string }>;
+  searchParams: Promise<{ email?: string; deleted?: string; view?: string; q?: string; from?: string; page?: string; bulk?: string; emailFailed?: string }>;
 }) {
   const user = await requireUser();
-  const { email: emailFlag, deleted, view, q, from, page } = await searchParams;
+  const { email: emailFlag, deleted, view, q, from, page, bulk, emailFailed } = await searchParams;
   const me = user.wallet_address;
   const verifiedEmail = user.email_verified_at ? user.email : null;
   const [drafts, sent, toSign, fromOthers] = await Promise.all([
@@ -76,6 +76,16 @@ export default async function DashboardPage({
         </div>
 
         {!user.email_verified_at && user.email && <EmailNotice email={user.email} justSent={justSent} />}
+        {bulk === "sent" && (
+          <p className={emailFailed ? "note note-yellow" : "note note-green"} role="status">
+            <span>
+              <strong>Bulk send is on its way.</strong>{" "}
+              {emailFailed
+                ? `We couldn’t email ${emailFailed.slice(0, 300)}. Their documents are still waiting for them.`
+                : "Each signer got one email with all of their documents."}
+            </span>
+          </p>
+        )}
         {deleted && (
           <p className="note" role="status" style={{ background: "#fff", border: "1px solid var(--line)" }}>
             Draft deleted.

@@ -55,7 +55,14 @@ export async function sendInviteEmail(i: InviteInput): Promise<SendResult> {
 export async function inviteSigners(
   documentId: string,
   slots: number[],
-  opts: { senderName: string; senderWallet: string; senderEmail: string | null; kind?: "invite" | "your-turn" },
+  opts: {
+    senderName: string;
+    senderWallet: string;
+    senderEmail: string | null;
+    kind?: "invite" | "your-turn";
+    /** Bulk send emails one queue link per signer instead (see batches.ts). */
+    email?: boolean;
+  },
 ): Promise<{ failed: string[] }> {
   const [{ data: doc }, { data: signers }] = await Promise.all([
     db().from("documents").select("title, summary").eq("id", documentId).single(),
@@ -73,6 +80,7 @@ export async function inviteSigners(
       .update({ status: "invited", invited_at: new Date().toISOString() })
       .eq("id", s.id);
     await db().from("document_events").insert({ document_id: documentId, kind: "invited", signer_id: s.id });
+    if (opts.email === false) continue;
     // The sender signing their own document doesn't need an email.
     if (opts.senderEmail && s.invited_email.toLowerCase() === opts.senderEmail.toLowerCase()) continue;
     const r = await sendInviteEmail({ signer: s, doc: doc!, senderName: opts.senderName, kind: opts.kind ?? "invite" });

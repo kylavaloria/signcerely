@@ -19,11 +19,12 @@ import { db } from "./supabase";
  */
 
 const COOKIE = "sc_invites";
+const BATCH_COOKIE = "sc_batch_invites";
 const MAX_AGE = 60 * 60 * 24 * 30;
 const key = () => new TextEncoder().encode(serverEnv("SESSION_SECRET"));
 
-async function unlockedIds(): Promise<string[]> {
-  const t = (await cookies()).get(COOKIE)?.value;
+async function unlockedIds(name = COOKIE): Promise<string[]> {
+  const t = (await cookies()).get(name)?.value;
   if (!t) return [];
   try {
     const { payload } = await jwtVerify(t, key(), { algorithms: ["HS256"] });
@@ -44,20 +45,77 @@ export async function unlockWithKey(signerId: string, secretHex: string): Promis
     return false;
   }
   if (pub !== data.invite_public_key) return false;
-  const ids = [signerId, ...(await unlockedIds()).filter((i) => i !== signerId)].slice(0, 20);
+  await remember(COOKIE, signerId);
+  return true;
+}
+
+async function remember(name: string, id: string): Promise<void> {
+  const ids = [id, ...(await unlockedIds(name)).filter((i) => i !== id)].slice(0, 20);
   const token = await new SignJWT({ inv: ids })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${MAX_AGE}s`)
     .sign(key());
-  (await cookies()).set(COOKIE, token, {
+  (await cookies()).set(name, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
     maxAge: MAX_AGE,
   });
+}
+
+/** Check a batch queue link's key and remember it for this browser. */
+export async function unlockBatchInvite(inviteId: string, secretHex: string): Promise<boolean> {
+  if (!/^[0-9a-f-]{36}$/i.test(inviteId)) return false;
+  const { data } = await db().from("batch_invites").select("invite_public_key").eq("id", inviteId).maybeSingle();
+  if (!data) return false;
+  try {
+    if (publicKeyFromSecret(secretHex) !== data.invite_public_key) return false;
+  } catch {
+    return false;
+  }
+  await remember(BATCH_COOKIE, inviteId);
   return true;
+}
+
+export type BatchInviteRow = { id: string; batch_id: string; invited_name: string; invited_email: string };
+
+/**
+ * A signing queue opens for someone who used its link in this browser, or the
+ * signed-in person whose confirmed email it was sent to.
+ */
+export async function getBatchInviteAccess(
+  inviteId: string,
+): Promise<{ invite: BatchInviteRow; unlocked: boolean; wallet: string | null; profile: Profile | null } | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(inviteId)) return null;
+  const session = await getSession();
+  const wallet = session?.wallet ?? null;
+  const [{ data: invite }, profile, unlocked] = await Promise.all([
+    db().from("batch_invites").select("id, batch_id, invited_name, invited_email").eq("id", inviteId).maybeSingle(),
+    wallet ? getProfile(wallet) : Promise.resolve(null),
+    unlockedIds(BATCH_COOKIE),
+  ]);
+  if (!invite) return null;
+  const byEmail = Boolean(
+    profile?.email_verified_at && profile.email && profile.email.toLowerCase() === invite.invited_email.toLowerCase(),
+  );
+  return { invite, unlocked: unlocked.includes(invite.id) || byEmail, wallet, profile };
+}
+
+/** Did this browser open the batch queue link that covers this slot? */
+async function unlockedByBatch(batchId: string | null, email: string): Promise<boolean> {
+  if (!batchId) return false;
+  const ids = await unlockedIds(BATCH_COOKIE);
+  if (!ids.length) return false;
+  const { data } = await db()
+    .from("batch_invites")
+    .select("id")
+    .in("id", ids)
+    .eq("batch_id", batchId)
+    .eq("invited_email", email.toLowerCase())
+    .limit(1);
+  return Boolean(data?.length);
 }
 
 export type SignerRow = {
@@ -93,6 +151,7 @@ export type DocRow = {
   pending_final_hash: string | null;
   pending_final_path: string | null;
   pending_final_signer: string | null;
+  batch_id: string | null;
 };
 
 export type Access = {
@@ -113,7 +172,7 @@ export type Access = {
 const SIGNER_COLS =
   "id, document_id, slot, invited_name, invited_email, invite_secret_enc, wallet_address, status, signature_image_path, signature_image_hash, signed_at, sign_tx_hash";
 const DOC_COLS =
-  "id, chain_doc_id, sender_wallet, title, summary, status, in_order, page_count, file_path, original_hash, final_file_path, final_hash, sent_at, completed_at, pending_final_hash, pending_final_path, pending_final_signer";
+  "id, chain_doc_id, sender_wallet, title, summary, status, in_order, page_count, file_path, original_hash, final_file_path, final_hash, sent_at, completed_at, pending_final_hash, pending_final_path, pending_final_signer, batch_id";
 
 export async function getAccess(signerId: string): Promise<Access | null> {
   if (!/^[0-9a-f-]{36}$/i.test(signerId)) return null;
@@ -139,7 +198,7 @@ export async function getAccess(signerId: string): Promise<Access | null> {
     profileEmail: profile?.email ?? null,
     emailConfirmed: Boolean(profile?.email_verified_at),
     isSender,
-    byLink: unlocked.includes(signer.id),
+    byLink: unlocked.includes(signer.id) || (await unlockedByBatch(doc.batch_id, signer.invited_email)),
   });
   if (!invited && !isSender) return { signer, doc, canSign: false, invited: false, wrongAccount: false, isSender: false, wallet, profile };
   return { signer, doc, canSign, invited, wrongAccount, isSender, wallet, profile };

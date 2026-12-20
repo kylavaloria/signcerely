@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { batchIdOf, copySignersToBatch } from "@/lib/batches";
 import { signersSchema } from "@/lib/doc-rules";
 import { getDraftSigners, getOwnedDraft } from "@/lib/documents";
 import { encryptSecret, generateInviteKey } from "@/lib/invite-keys";
@@ -53,6 +54,17 @@ export async function saveSigners(documentId: string, input: unknown, then: "nex
     return { error: "Couldn’t save signers. Please try again." };
   }
   await db().from("documents").update({ in_order: parsed.data.inOrder }).eq("id", doc.id);
+
+  // Bulk send: the same signers go on every document in the batch.
+  const batchId = await batchIdOf(doc.id);
+  if (batchId) {
+    try {
+      await copySignersToBatch(doc.id, batchId, session.wallet);
+    } catch (e) {
+      console.error("copySignersToBatch failed", e);
+      return { error: "Couldn’t apply the signers to every document. Please try again." };
+    }
+  }
 
   redirect(then === "exit" ? "/dashboard" : `/documents/${doc.id}/spots`);
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { AlertIcon, ArrowRight, CheckIcon, Spinner } from "@/components/icons";
@@ -101,6 +102,9 @@ export function UploadStep() {
             </h2>
             <p className="muted" style={{ fontSize: 17 }}>
               PDF only, up to 10 MB. Signers will see exactly this file.
+            </p>
+            <p className="help">
+              Sending certificates or many documents with the same signers? <Link href="/documents/bulk">Use bulk send</Link>
             </p>
           </div>
 

@@ -1,6 +1,8 @@
 "use server";
 
 import { createHash, randomUUID } from "node:crypto";
+import { MAX_BATCH } from "@/lib/batch-rules";
+import { createBatch, getOwnedBatch } from "@/lib/batches";
 import { draftInfoSchema, MAX_PDF_BYTES } from "@/lib/doc-rules";
 import { DOCS_BUCKET } from "@/lib/documents";
 import { chainDocId } from "@/lib/invite-keys";
@@ -15,9 +17,16 @@ type Fail = { ok: false; error: string };
  */
 export async function createDraft(
   input: unknown,
+  batchId: string | null = null,
 ): Promise<{ ok: true; id: string; path: string; token: string } | Fail> {
   const session = await getSession();
   if (!session) return { ok: false, error: "Your session ended. Please sign in again." };
+  if (batchId) {
+    const batch = await getOwnedBatch(batchId, session.wallet);
+    if (!batch || batch.sent_at) return { ok: false, error: "This bulk send can’t take more files." };
+    const { count } = await db().from("documents").select("id", { count: "exact", head: true }).eq("batch_id", batchId);
+    if ((count ?? 0) >= MAX_BATCH) return { ok: false, error: `You can send up to ${MAX_BATCH} documents at once.` };
+  }
 
   const parsed = draftInfoSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the details and try again." };
@@ -55,6 +64,7 @@ export async function createDraft(
     page_count: d.pageCount,
     original_hash: d.sha256,
     status: "draft",
+    batch_id: batchId,
   });
   if (error) {
     console.error("draft insert failed", error);
@@ -105,4 +115,19 @@ export async function finishUpload(id: string): Promise<{ ok: true } | Fail> {
   const { error: upd } = await db().from("documents").update({ file_path: path }).eq("id", id);
   if (upd) return { ok: false, error: "Couldn’t save the draft. Please try again." };
   return { ok: true };
+}
+
+/** Bulk send, step 0: start a batch the uploaded drafts will join. */
+export async function startBatch(title: string): Promise<{ ok: true; id: string } | Fail> {
+  const session = await getSession();
+  if (!session) return { ok: false, error: "Your session ended. Please sign in again." };
+  const t = title.trim();
+  if (!t) return { ok: false, error: "Give this bulk send a name." };
+  if (t.length > 200) return { ok: false, error: "Keep the name under 200 characters." };
+  try {
+    return { ok: true, id: await createBatch(session.wallet, t) };
+  } catch (e) {
+    console.error("startBatch failed", e);
+    return { ok: false, error: "Couldn’t start the bulk send. Please try again." };
+  }
 }

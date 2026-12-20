@@ -8,6 +8,9 @@ import { getDraftFields, getDraftSigners, getOwnedDraft, signedPdfUrl } from "@/
 import { requireUser } from "@/lib/profile";
 import { DeleteDraftButton } from "./DeleteDraftButton";
 import { ReviewPreview } from "./ReviewPreview";
+import { BatchNote } from "@/components/BatchNote";
+import { batchDrafts, batchSummary } from "@/lib/batches";
+import { BulkSendButton } from "./BulkSendButton";
 import { SendButton } from "./SendButton";
 import { noIndex } from "@/lib/site";
 
@@ -30,6 +33,8 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
   const doc = await getOwnedDraft(id, user.wallet_address);
   const [signers, fields, pdfUrl] = await Promise.all([getDraftSigners(doc.id), getDraftFields(doc.id), signedPdfUrl(doc.file_path!)]);
   if (signers.length < 2) redirect(`/documents/${doc.id}/signers`);
+  const batch = await batchSummary(doc.id, user.wallet_address);
+  const batchDocs = batch ? await batchDrafts(batch.id, user.wallet_address) : [];
 
   const myEmail = user.email?.toLowerCase();
   const boxCount = (sid: string) => fields.filter((f) => f.signer_id === sid).length;
@@ -38,6 +43,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
 
   return (
     <NewDocShell step={4}>
+      {batch && <BatchNote title={batch.title} count={batch.count} what="Sending sends" />}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <h2 className="h" style={{ fontSize: 32, fontWeight: 700 }}>
           Check everything, then send
@@ -126,6 +132,19 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           </div>
         </div>
 
+        {batch && (
+          <details className="card" style={{ boxShadow: "none", padding: "16px 20px" }}>
+            <summary style={{ fontWeight: 700, cursor: "pointer" }}>
+              {batchDocs.length} documents in this bulk send
+            </summary>
+            <ol style={{ margin: "12px 0 0", paddingLeft: 22, display: "flex", flexDirection: "column", gap: 4, color: "var(--ink-2)" }}>
+              {batchDocs.map((d) => (
+                <li key={d.id}>{d.title}</li>
+              ))}
+            </ol>
+          </details>
+        )}
+
         <ReviewPreview
           pdfUrl={pdfUrl}
           pageCount={doc.page_count ?? 1}
@@ -148,8 +167,9 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <p style={{ fontWeight: 700 }}>What happens when you send</p>
             <p style={{ fontSize: 15, color: "var(--ink-2)" }}>
-              We save a fingerprint of the file permanently, so no one can swap it later. Your wallet will ask you to approve once, and a
-              small network fee applies. Then each signer gets their invitation.
+              {batch
+                ? `We save a fingerprint of each file permanently, so no one can swap it later. Your wallet will ask you to approve each document (${batchDocs.length} in a row), and a small network fee applies to each. Then each signer gets one email with all of them.`
+                : "We save a fingerprint of the file permanently, so no one can swap it later. Your wallet will ask you to approve once, and a small network fee applies. Then each signer gets their invitation."}
             </p>
           </div>
         </div>
@@ -168,11 +188,20 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           <Link className="btn btn-secondary" href="/dashboard">
             Save draft
           </Link>
-          <SendButton
-            documentId={doc.id}
-            wallet={user.wallet_address}
-            blocked={missing.length > 0 ? "Every signer needs a signature box first." : undefined}
-          />
+          {batch ? (
+            <BulkSendButton
+              batchId={batch.id}
+              documentIds={batchDocs.map((d) => d.id)}
+              wallet={user.wallet_address}
+              blocked={missing.length > 0 ? "Every signer needs a signature box first." : undefined}
+            />
+          ) : (
+            <SendButton
+              documentId={doc.id}
+              wallet={user.wallet_address}
+              blocked={missing.length > 0 ? "Every signer needs a signature box first." : undefined}
+            />
+          )}
         </div>
       </div>
     </NewDocShell>

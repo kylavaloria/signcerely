@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { emailBatchInvites, getOwnedBatch } from "@/lib/batches";
 import { getDraftFields, getDraftSigners, getOwnedDraft } from "@/lib/documents";
 import { chainDocId } from "@/lib/invite-keys";
 import { inviteSigners } from "@/lib/invites";
@@ -105,7 +106,7 @@ export async function submitSend(
     .update({ status: "pending", sent_at: now, create_tx_hash: hash })
     .eq("id", documentId)
     .eq("status", "draft")
-    .select("id, in_order");
+    .select("id, in_order, batch_id");
   if (!updated?.length) return { ok: true, next: `/documents/${documentId}`, emailFailed: [] };
 
   await db().from("document_events").insert([
@@ -120,6 +121,19 @@ export async function submitSend(
     senderName: profile?.full_name ?? "Someone",
     senderWallet: session.wallet,
     senderEmail: profile?.email ?? null,
+    email: !updated[0].batch_id,
   });
   return { ok: true, next: `/documents/${documentId}?sent=1`, emailFailed: failed };
+}
+
+/** Bulk send, last step: every document is on Stellar, so email each signer their queue link. */
+export async function finishBatchSend(batchId: string): Promise<{ ok: true; emailFailed: string[] } | Fail> {
+  const session = await getSession();
+  if (!session) redirect("/sign-in");
+  const batch = await getOwnedBatch(batchId, session.wallet);
+  if (!batch) return { ok: false, error: "Bulk send not found." };
+  const { count } = await db().from("documents").select("id", { count: "exact", head: true }).eq("batch_id", batchId).eq("status", "draft");
+  if ((count ?? 0) > 0) return { ok: false, error: "Some documents haven’t been sent yet." };
+  const { failed } = await emailBatchInvites(batchId);
+  return { ok: true, emailFailed: failed };
 }
