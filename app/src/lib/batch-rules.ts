@@ -51,3 +51,14 @@ export function titleFromFilename(name: string): string {
     .trim()
     .slice(0, 200);
 }
+
+/** "cert-signed.pdf" twice → "cert-signed.pdf", "cert-signed-2.pdf". */
+export function uniqueNames(names: string[]): string[] {
+  const used = new Map<string, number>();
+  return names.map((n) => {
+    const k = n.toLowerCase();
+    const c = (used.get(k) ?? 0) + 1;
+    used.set(k, c);
+    return c === 1 ? n : n.replace(/\.pdf$/i, `-${c}.pdf`);
+  });
+}

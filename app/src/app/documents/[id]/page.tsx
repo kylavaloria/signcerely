@@ -9,6 +9,7 @@ import { getProfile } from "@/lib/profile";
 import { getSession } from "@/lib/session";
 import { chainConfigFromEnv } from "@/lib/stellar/contract";
 import { db } from "@/lib/supabase";
+import { DownloadAllButton } from "@/components/DownloadAllButton";
 import { CancelDocumentButton } from "./CancelDocumentButton";
 import { CommentToggle } from "./CommentToggle";
 import { SignerActions } from "./SignerActions";
@@ -54,7 +55,7 @@ export default async function DocumentPage({
     getProfile(session.wallet),
     db()
       .from("documents")
-      .select("id, title, summary, status, in_order, page_count, original_hash, chain_doc_id, create_tx_hash, sent_at, completed_at, sender_wallet")
+      .select("id, title, summary, status, in_order, page_count, original_hash, chain_doc_id, create_tx_hash, sent_at, completed_at, sender_wallet, batch_id")
       .eq("id", id)
       .eq("sender_wallet", session.wallet)
       .maybeSingle(),
@@ -87,6 +88,16 @@ export default async function DocumentPage({
     completed: () => "Completed",
     reminder_sent: (sid) => <>Reminder sent to {who(sid)}</>,
   };
+
+  // Part of a bulk send: offer every finished signed copy in one zip.
+  let batch: { id: string; title: string; completed: number } | null = null;
+  if (doc.batch_id) {
+    const [{ data: b }, { count }] = await Promise.all([
+      db().from("batches").select("id, title").eq("id", doc.batch_id).maybeSingle(),
+      db().from("documents").select("id", { count: "exact", head: true }).eq("batch_id", doc.batch_id).eq("status", "completed"),
+    ]);
+    if (b && (count ?? 0) > 0) batch = { id: b.id, title: b.title, completed: count ?? 0 };
+  }
 
   return (
     <div style={{ minHeight: "100vh" }}>
@@ -138,6 +149,7 @@ export default async function DocumentPage({
               <a className="btn btn-primary" href={`/documents/${doc.id}/download`}>
                 Download signed copy
               </a>
+              {batch && <DownloadAllButton source={{ kind: "sender", id: batch.id }} title={batch.title} count={batch.completed} />}
               <a className="btn btn-secondary" href={`/v/${doc.chain_doc_id}`}>
                 Open verification page
               </a>
