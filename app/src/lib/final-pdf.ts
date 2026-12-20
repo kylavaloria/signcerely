@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import { maskEmail } from "./signer-identity";
 
 /**
  * Builds the final signed copy: each signer's signature image and signing
@@ -133,7 +134,8 @@ export async function buildFinalPdf(input: FinalInput): Promise<Uint8Array> {
     const cx = m + 170;
     text(s.name, { size: 12, f: bold, x: cx });
     y -= 15;
-    text(s.email, { size: 9.5, color: INK, x: cx });
+    // Signed copies get passed around (certificates especially), so the email is masked.
+    text(maskEmail(s.email), { size: 9.5, color: INK, x: cx });
     y -= 13;
     text(`Signed ${formatSignedDate(s.signedAt)}`, { size: 9.5, color: INK, x: cx });
     y -= 13;
@@ -142,7 +144,7 @@ export async function buildFinalPdf(input: FinalInput): Promise<Uint8Array> {
     page.drawLine({ start: { x: m, y: y + 14 }, end: { x: width - m, y: y + 14 }, thickness: 0.5, color: LINE });
   }
 
-  y = m + 70;
+  y = m + 82;
   text("Original document fingerprint (SHA-256)", { size: 8, f: bold, color: INK });
   y -= 11;
   text(input.originalHash, { size: 7.5, f: mono, color: INK });
@@ -151,7 +153,13 @@ export async function buildFinalPdf(input: FinalInput): Promise<Uint8Array> {
   y -= 11;
   text(input.documentRef, { size: 7.5, f: mono, color: INK });
   y -= 18;
-  text(`Check this copy at ${input.verifyUrl} - each signature is recorded on Stellar.`, { size: 8.5, color: INK });
+  text("Each signature is recorded on Stellar. Check this copy at:", { size: 8.5, color: INK });
+  y -= 12;
+  // The link gets its own line, shrunk if needed so it never runs off the page.
+  const maxW = width - 2 * m;
+  let linkSize = 8.5;
+  while (linkSize > 5 && font.widthOfTextAtSize(safe(font, input.verifyUrl), linkSize) > maxW) linkSize -= 0.5;
+  text(input.verifyUrl, { size: linkSize, color: rgb(0.12, 0.435, 0.839) });
 
   pdf.setTitle(`${input.title} (signed)`);
   pdf.setProducer("Signcerely");
