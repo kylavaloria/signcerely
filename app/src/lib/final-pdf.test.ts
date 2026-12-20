@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts } from "pdf-lib";
+import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { buildFinalPdf, formatSignedDate } from "./final-pdf";
 
@@ -77,6 +78,37 @@ describe("buildFinalPdf", () => {
     });
     // 1 original page + at least 3 summary pages for 20 signers (about 6 fit per page)
     expect((await PDFDocument.load(out)).getPageCount()).toBeGreaterThanOrEqual(4);
+  });
+
+  it("masks signer emails and fits a long verify link on the summary page", async () => {
+    const out = await buildFinalPdf({
+      original: await samplePdf(1),
+      title: "Certificate",
+      originalHash: "ab".repeat(32),
+      documentRef: "cd".repeat(32),
+      verifyUrl: `https://signcerely.site/v/${"d2".repeat(32)}`,
+      signers,
+      fields: [],
+    });
+    // Standard-font text is drawn as hex strings inside (compressed) content streams: unpack them to see what was drawn.
+    const file = Buffer.from(out);
+    let raw = "";
+    for (let at = file.indexOf("stream"); at !== -1; at = file.indexOf("stream", at + 6)) {
+      const start = file[at + 6] === 0x0d ? at + 8 : at + 7;
+      const end = file.indexOf("endstream", start);
+      if (end === -1) break;
+      try {
+        raw += inflateSync(file.subarray(start, end)).toString("latin1");
+      } catch {
+        raw += file.subarray(start, end).toString("latin1");
+      }
+      at = end;
+    }
+    raw = raw.toUpperCase();
+    const hex = (t: string) => Buffer.from(t, "latin1").toString("hex").toUpperCase();
+    expect(raw).not.toContain(hex("ana@x.ph"));
+    expect(raw).toContain(hex("@x.ph"));
+    expect(raw).toContain(hex(`https://signcerely.site/v/${"d2".repeat(32)}`));
   });
 
   it("formats dates in Philippine time", () => {
