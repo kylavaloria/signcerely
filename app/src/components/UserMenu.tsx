@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { initials, shortAddress } from "@/lib/format";
+import { disconnectWallet } from "@/lib/wallet";
 
 export function UserMenu({ name, wallet }: { name: string; wallet: string }) {
   const router = useRouter();
@@ -26,6 +27,7 @@ export function UserMenu({ name, wallet }: { name: string; wallet: string }) {
 
   async function signOut() {
     setBusy(true);
+    await disconnectWallet();
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/");
     router.refresh();

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shortAddress } from "@/lib/format";
-import { WALLET_URL, connectWallet, hasWallet, isOnAppNetwork, signText } from "@/lib/wallet";
+import { WALLET_URL, connectWallet, hasWallet, isOnAppNetwork, signText, usesMobileWallet } from "@/lib/wallet";
 import { WalletGuide } from "./WalletGuide";
 import { AlertIcon, ArrowRight, CheckIcon, ExternalIcon, InfoIcon, Spinner, WalletIcon } from "./icons";
 import { friendlyError } from "@/lib/errors";
@@ -21,9 +21,11 @@ export function SignInCard({ next = null }: { next?: string | null }) {
   const guide = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState<State>({ step: "checking" });
   const [error, setError] = useState<string | null>(null);
+  const [phone, setPhone] = useState(false);
 
   const check = useCallback(async () => {
     setError(null);
+    setPhone(usesMobileWallet());
     setState({ step: "checking" });
     setState((await hasWallet()) ? { step: "ready" } : { step: "no-wallet" });
   }, []);
@@ -152,6 +154,11 @@ export function SignInCard({ next = null }: { next?: string | null }) {
                       ? "Looking for your wallet…"
                       : "Connect Varial wallet"}
                 </button>
+                {phone && (
+                  <p className="help" style={{ textAlign: "center" }}>
+                    This opens the Varial app. Approve there, then come back to this page.
+                  </p>
+                )}
                 <p className="help" style={{ textAlign: "center" }}>
                   New to Varial?{" "}
                   <button type="button" onClick={() => guide.current?.showModal()} style={linkButton}>
@@ -212,7 +219,8 @@ export function SignInCard({ next = null }: { next?: string | null }) {
               </button>
               {state.step === "signing" && (
                 <p className="help" style={{ textAlign: "center" }}>
-                  Varial will ask you to sign a short message. It doesn’t send a transaction or cost anything.
+                  {phone ? "Open the Varial app to approve a short message, then come back here. " : "Varial will ask you to sign a short message. "}
+                  It doesn’t send a transaction or cost anything.
                 </p>
               )}
             </>

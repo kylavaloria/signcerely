@@ -14,9 +14,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@reown/appkit": "1.8.21",
     "@stellar/stellar-sdk": "^17.4.0",
     "@stellar/varial-sdk": "^7.0.0",
     "@supabase/supabase-js": "^2.119.0",
+    "@walletconnect/sign-client": "2.23.0",
     "jose": "^6.2.15",
     "next": "16.4.5",
     "pdf-lib": "^1.17.1",
