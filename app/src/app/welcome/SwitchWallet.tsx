@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { disconnectWallet } from "@/lib/wallet";
 
 /** Sign out of this wallet and go back to sign-in, keeping where they were headed. */
 export function SwitchWallet({ next }: { next: string | null }) {
@@ -14,6 +15,7 @@ export function SwitchWallet({ next }: { next: string | null }) {
       disabled={busy}
       onClick={async () => {
         setBusy(true);
+        await disconnectWallet();
         await fetch("/api/auth/logout", { method: "POST" });
         router.push(next ? `/sign-in?next=${encodeURIComponent(next)}` : "/sign-in");
         router.refresh();

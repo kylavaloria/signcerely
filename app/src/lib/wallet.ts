@@ -8,6 +8,15 @@ import {
   signTransaction,
 } from "@stellar/varial-sdk";
 import { networkPassphrase } from "./env";
+import {
+  isMobileBrowser,
+  walletConnectEnabled,
+  wcConnect,
+  wcDisconnect,
+  wcRestore,
+  wcSignMessage,
+  wcSignTx,
+} from "./walletconnect";
 
 /**
  * Thin wrapper around the Varial wallet (formerly Freighter) so the rest of
@@ -51,8 +60,14 @@ function testWallet(): TestWallet | null {
  * to answer, and an idle extension can take longer to wake up, so try a few
  * times before deciding it isn't installed.
  */
+/** On phones the extension can't run, so we talk to the Varial app instead. */
+export function usesMobileWallet(): boolean {
+  return !testWallet() && isMobileBrowser() && walletConnectEnabled();
+}
+
 export async function hasWallet(attempts = 3): Promise<boolean> {
   if (testWallet()) return true;
+  if (usesMobileWallet()) return true;
   for (let i = 0; i < attempts; i++) {
     try {
       const res = await isConnected();
@@ -68,6 +83,13 @@ export async function hasWallet(attempts = 3): Promise<boolean> {
 export async function connectWallet(): Promise<{ address: string } | { error: WalletError }> {
   const tw = testWallet();
   if (tw) return { address: await tw.address() };
+  if (usesMobileWallet()) {
+    try {
+      return { address: await wcConnect() };
+    } catch (e) {
+      return { error: toError(e) };
+    }
+  }
   if (!(await hasWallet())) {
     return { error: { kind: "not-installed", message: `${WALLET_NAME} isn't installed.` } };
   }
@@ -79,6 +101,7 @@ export async function connectWallet(): Promise<{ address: string } | { error: Wa
 /** Is the wallet set to the network this app uses? */
 export async function isOnAppNetwork(): Promise<boolean> {
   if (testWallet()) return true;
+  if (usesMobileWallet()) return true; // the connection itself is limited to this app's network
   try {
     const details = await getNetworkDetails();
     return details?.networkPassphrase === networkPassphrase;
@@ -105,6 +128,11 @@ export async function signText(
   try {
     const tw = testWallet();
     if (tw) return { signature: await tw.signMessage(message) };
+    if (usesMobileWallet()) {
+      const signature = toBase64(await wcSignMessage(message, address));
+      if (!signature) return { error: { kind: "other", message: `${WALLET_NAME} didn't return a signature.` } };
+      return { signature };
+    }
     const res = await signMessage(message, { address, networkPassphrase });
     if (res.error) return { error: toError(res.error) };
     if (res.signerAddress && res.signerAddress !== address) {
@@ -131,6 +159,7 @@ export async function signTx(
   try {
     const tw = testWallet();
     if (tw) return { signedXdr: await tw.signTransaction(txXdr) };
+    if (usesMobileWallet()) return { signedXdr: await wcSignTx(txXdr, address) };
     if (!(await hasWallet())) return { error: { kind: "not-installed", message: `${WALLET_NAME} isn't installed.` } };
     if (!(await isOnAppNetwork())) {
       return {
@@ -151,4 +180,14 @@ export async function signTx(
   } catch (e) {
     return { error: toError(e) };
   }
+}
+
+/** Phone only: the account from an earlier Varial app connection, if still alive. */
+export async function restoreMobileWallet(): Promise<string | null> {
+  return usesMobileWallet() ? wcRestore() : null;
+}
+
+/** Drop the phone connection when someone signs out. No-op on laptops. */
+export async function disconnectWallet(): Promise<void> {
+  if (usesMobileWallet()) await wcDisconnect().catch(() => {});
 }
