@@ -1,5 +1,7 @@
 import "server-only";
-import { firstEmailSlots } from "./batch-rules";
+import { firstEmailSlots, uniqueNames } from "./batch-rules";
+import { DOCS_BUCKET } from "./documents";
+import { signedFileName } from "./file-name";
 import type { ToSign } from "./documents";
 import { appUrl, escapeHtml, layout, sendEmail } from "./email";
 import { decryptSecret, encryptSecret, generateInviteKey } from "./invite-keys";
@@ -317,4 +319,33 @@ export async function groupBatchesToSign(list: ToSign[]): Promise<ToSign[]> {
   }
   // A "batch" of one is just a document.
   return out.map((t) => (t.batch && t.batch.count === 1 ? { ...t, title: t.batch.title, batch: undefined } : t));
+}
+
+export type DownloadLink = { name: string; url: string };
+
+/**
+ * Short-lived links to the signed copies of the batch's completed documents.
+ * The browser fetches them and builds the zip itself, so no file size limit
+ * applies on the server. `email` limits it to documents that person signs.
+ */
+export async function batchDownloadLinks(batchId: string, email: string | null): Promise<DownloadLink[]> {
+  const { data: docs } = await db()
+    .from("documents")
+    .select("title, final_file_path, document_signers(invited_email)")
+    .eq("batch_id", batchId)
+    .eq("status", "completed")
+    .not("final_file_path", "is", null)
+    .order("created_at")
+    .order("title");
+  const mine = (docs ?? []).filter(
+    (d) =>
+      !email ||
+      ((d.document_signers ?? []) as { invited_email: string }[]).some((s) => s.invited_email.toLowerCase() === email.toLowerCase()),
+  );
+  if (!mine.length) return [];
+  const { data: signed, error } = await db()
+    .storage.from(DOCS_BUCKET)
+    .createSignedUrls(mine.map((d) => d.final_file_path!), 60 * 5);
+  if (error || !signed) throw error ?? new Error("Couldn’t create the download links.");
+  return uniqueNames(mine.map((d) => signedFileName(d.title))).map((name, i) => ({ name, url: signed[i].signedUrl! }));
 }

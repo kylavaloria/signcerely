@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_BATCH, firstEmailSlots, layoutProblem, queueState, titleFromFilename } from "./batch-rules";
+import { MAX_BATCH, firstEmailSlots, layoutProblem, queueState, titleFromFilename, uniqueNames } from "./batch-rules";
 
 const slots = (...s: string[]) => s.map((status, slot) => ({ slot, status }));
 
@@ -50,5 +50,11 @@ describe("layoutProblem", () => {
 describe("titleFromFilename", () => {
   it("drops the extension and underscores", () => {
     expect(titleFromFilename("cert_juan__dela cruz.PDF")).toBe("cert juan dela cruz");
+  });
+});
+
+describe("uniqueNames", () => {
+  it("numbers repeated file names so none overwrite each other in the zip", () => {
+    expect(uniqueNames(["a-signed.pdf", "b-signed.pdf", "A-signed.pdf"])).toEqual(["a-signed.pdf", "b-signed.pdf", "A-signed-2.pdf"]);
   });
 });

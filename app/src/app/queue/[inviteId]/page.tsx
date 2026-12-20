@@ -8,6 +8,7 @@ import { getBatchInviteAccess } from "@/lib/invite-access";
 import { getProfile } from "@/lib/profile";
 import { noIndex } from "@/lib/site";
 import { db } from "@/lib/supabase";
+import { DownloadAllButton } from "@/components/DownloadAllButton";
 import { QueueKeyCatcher } from "./QueueKeyCatcher";
 import { QueueView, type QueueItem } from "./QueueView";
 
@@ -56,6 +57,10 @@ export default async function QueuePage({ params }: { params: Promise<{ inviteId
     });
   }
 
+  const completed = (docs ?? []).filter(
+    (d) => d.status === "completed" && (d.document_signers ?? []).some((s: { invited_email: string }) => s.invited_email.toLowerCase() === email),
+  ).length;
+
   let savedSignatureUrl: string | null = null;
   if (profile?.signature_path) {
     const { data } = await db().storage.from("signatures").createSignedUrl(profile.signature_path, 60 * 30);
@@ -92,6 +97,15 @@ export default async function QueuePage({ params }: { params: Promise<{ inviteId
           today={formatSignedDate(new Date())}
           savedSignatureUrl={savedSignatureUrl}
         />
+
+        {completed > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <DownloadAllButton source={{ kind: "queue", id: invite.id }} title={batch?.title ?? "signed-documents"} count={completed} />
+            {completed < items.length && (
+              <p className="help">The others will be added once everyone has signed them.</p>
+            )}
+          </div>
+        )}
       </main>
     </div>
   );
