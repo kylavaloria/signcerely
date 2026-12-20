@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { AlertIcon, ArrowRight, CheckIcon, Spinner } from "@/components/icons";
 import type { QueueState } from "@/lib/batch-rules";
 import { friendlyError } from "@/lib/errors";
+import { inARow, type Progress } from "@/lib/in-a-row";
 import { signTx } from "@/lib/wallet";
 import { addTestXlm } from "@/app/documents/[id]/review/send-actions";
 import { AdoptSignature, type Adopted } from "@/app/sign/[signerId]/AdoptSignature";
@@ -13,7 +14,7 @@ import { prepareSign, submitSign } from "@/app/sign/[signerId]/actions";
 
 export type QueueItem = { signerId: string; title: string; state: QueueState };
 
-type Phase = "idle" | "preparing" | "wallet" | "recording" | "funding";
+type Phase = "idle" | "running" | "funding";
 
 const BADGE: Record<QueueState, { text: string; color: string; bg: string }> = {
   ready: { text: "Ready to sign", color: "#1F6FD6", bg: "var(--blue-tint)" },
@@ -35,8 +36,7 @@ export function QueueView(p: {
   const [checked, setChecked] = useState(false);
   const [done, setDone] = useState<Set<string>>(new Set());
   const [phase, setPhase] = useState<Phase>("idle");
-  const [current, setCurrent] = useState(0);
-  const [total, setTotal] = useState(0);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsFunds, setNeedsFunds] = useState(false);
 
@@ -50,25 +50,25 @@ export function QueueView(p: {
     setError(null);
     setNeedsFunds(false);
     const list = ready;
-    setTotal(list.length);
     const finished = new Set(done);
-    try {
-      for (let n = 0; n < list.length; n++) {
-        const item = list[n];
-        setCurrent(n + 1);
-        setPhase("preparing");
-        const prep = await prepareSign(item.signerId, {
-          pngBase64: adopted.pngBase64,
-          kind: adopted.kind,
+    setPhase("running");
+    const res = await inARow({
+      items: list,
+      prepare: async (item, offset) => {
+        const prep = await prepareSign(
+          item.signerId,
           // Save it to the profile once, not on every document.
-          saveToProfile: adopted.saveToProfile && n === 0,
-        });
+          { pngBase64: adopted.pngBase64, kind: adopted.kind, saveToProfile: adopted.saveToProfile && offset === 0 },
+          offset,
+        );
         if (!prep.ok) {
-          setNeedsFunds(Boolean(prep.needsFunds));
+          if (prep.needsFunds) setNeedsFunds(true);
           throw new Error(`${item.title}: ${prep.error}`);
         }
-        setPhase("wallet");
-        const signed = await signTx(prep.xdr, p.wallet!);
+        return prep.xdr;
+      },
+      approve: async (item, xdr) => {
+        const signed = await signTx(xdr, p.wallet!);
         if ("error" in signed) {
           throw new Error(
             signed.error.kind === "declined"
@@ -76,18 +76,20 @@ export function QueueView(p: {
               : signed.error.message,
           );
         }
-        setPhase("recording");
-        const res = await submitSign(item.signerId, signed.signedXdr);
-        if (!res.ok) throw new Error(`${item.title}: ${res.error}`);
+        return signed.signedXdr;
+      },
+      record: async (item, signedXdr) => {
+        const r = await submitSign(item.signerId, signedXdr);
+        if (!r.ok) throw new Error(`${item.title}: ${r.error}`);
         finished.add(item.signerId);
         setDone(new Set(finished));
-      }
-      setPhase("idle");
-      router.refresh();
-    } catch (e) {
-      setError(friendlyError(e));
-      setPhase("idle");
-    }
+      },
+      onProgress: setProgress,
+    });
+    setPhase("idle");
+    setProgress(null);
+    if (res.error) setError(friendlyError(res.error));
+    router.refresh();
   }
 
   async function fund() {
@@ -100,17 +102,17 @@ export function QueueView(p: {
   }
 
   const label =
-    phase === "preparing"
-      ? `Preparing ${current} of ${total}…`
-      : phase === "wallet"
-        ? `Approve ${current} of ${total} in Varial…`
-        : phase === "recording"
-          ? `Recording ${current} of ${total}…`
-          : phase === "funding"
-            ? "Adding test XLM…"
-            : !adopted
-              ? "Add your signature"
-              : `Sign ${ready.length} ${ready.length === 1 ? "document" : "documents"}`;
+    phase === "running" && progress
+      ? progress.waitingOn !== null
+        ? `Approve ${progress.waitingOn + 1} of ${progress.total} in Varial…`
+        : `Recording on Stellar (${progress.recorded} of ${progress.approved})…`
+      : phase === "running"
+        ? "Preparing…"
+        : phase === "funding"
+          ? "Adding test XLM…"
+          : !adopted
+            ? "Add your signature"
+            : `Sign ${ready.length} ${ready.length === 1 ? "document" : "documents"}`;
 
   return (
     <>
@@ -162,7 +164,15 @@ export function QueueView(p: {
             <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} disabled={busy} style={{ marginTop: 4 }} />
             <span>I’ve looked through these documents and I’m ready to sign all {ready.length}.</span>
           </label>
-          <p className="help">Varial asks you to approve each one. It’s free on Test Net.</p>
+          <p className="help">
+            Varial asks you to approve each one, back to back. They’re recorded on Stellar while you approve, so keep this page open
+            until it’s done. It’s free on Test Net.
+          </p>
+          {phase === "running" && progress && (
+            <p className="help" role="status">
+              Approved {progress.approved} of {progress.total} · recorded {progress.recorded}
+            </p>
+          )}
           {error && (
             <p className="note note-red" role="alert">
               <AlertIcon />

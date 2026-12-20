@@ -151,6 +151,10 @@ export type ToSign = {
   invitedAt: string | null;
   /** Everyone on the document, in signing order. */
   signers: { invited_name: string; status: string; slot: number }[];
+  invitedEmail: string;
+  batchId: string | null;
+  /** Set when several documents from one bulk send are shown as one card. */
+  batch?: { title: string; count: number; queueId: string | null };
 };
 
 /**
@@ -161,7 +165,7 @@ export async function listToSign(wallet: string, verifiedEmail: string | null): 
   let q = db()
     .from("document_signers")
     .select(
-      "id, invited_at, invited_email, wallet_address, status, documents!inner(id, title, summary, page_count, in_order, status, sender_wallet, profiles(full_name), document_signers(invited_name, status, slot))",
+      "id, invited_at, invited_email, wallet_address, status, documents!inner(id, title, summary, page_count, in_order, status, sender_wallet, batch_id, profiles(full_name), document_signers(invited_name, status, slot))",
     )
     .in("status", ["invited", "viewed"])
     .eq("documents.status", "pending");
@@ -179,6 +183,7 @@ export async function listToSign(wallet: string, verifiedEmail: string | null): 
       page_count: number | null;
       in_order: boolean;
       sender_wallet: string;
+      batch_id: string | null;
       profiles: { full_name: string } | null;
       document_signers: ToSign["signers"] | null;
     };
@@ -193,6 +198,8 @@ export async function listToSign(wallet: string, verifiedEmail: string | null): 
       senderWallet: d.sender_wallet,
       invitedAt: r.invited_at,
       signers: [...(d.document_signers ?? [])].sort((a, b) => a.slot - b.slot),
+      invitedEmail: r.invited_email,
+      batchId: d.batch_id,
     };
   });
 }

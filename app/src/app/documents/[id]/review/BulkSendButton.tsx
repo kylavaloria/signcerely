@@ -5,15 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertIcon, ArrowRight, Spinner } from "@/components/icons";
 import { friendlyError } from "@/lib/errors";
+import { inARow, type Progress } from "@/lib/in-a-row";
 import { signTx } from "@/lib/wallet";
 import { addTestXlm, finishBatchSend, prepareSend, submitSend } from "./send-actions";
 
-type Phase = "idle" | "preparing" | "wallet" | "recording" | "emailing" | "funding";
+type Phase = "idle" | "running" | "emailing" | "funding";
 
 /**
  * Bulk send: each document is its own on-chain record, so the wallet approves
- * them one after another. If something fails, pressing the button again picks
- * up where it stopped.
+ * each one, back to back, while earlier ones are recorded in the background.
+ * If something fails, pressing the button again picks up where it stopped.
  */
 export function BulkSendButton({
   batchId,
@@ -29,7 +30,7 @@ export function BulkSendButton({
   const router = useRouter();
   const sent = useRef(new Set<string>());
   const [phase, setPhase] = useState<Phase>("idle");
-  const [current, setCurrent] = useState(0);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsFunds, setNeedsFunds] = useState(false);
   const [sentCount, setSentCount] = useState(0);
@@ -38,32 +39,44 @@ export function BulkSendButton({
   async function sendAll() {
     setError(null);
     setNeedsFunds(false);
-    try {
-      for (let i = 0; i < total; i++) {
-        const id = documentIds[i];
-        if (sent.current.has(id)) continue;
-        setCurrent(i + 1);
-        setPhase("preparing");
-        const prep = await prepareSend(id);
+    setPhase("running");
+    const todo = documentIds.filter((id) => !sent.current.has(id));
+    const res = await inARow({
+      items: todo,
+      prepare: async (id, offset) => {
+        const prep = await prepareSend(id, offset);
         if (!prep.ok) {
-          setNeedsFunds(Boolean(prep.needsFunds));
+          if (prep.needsFunds) setNeedsFunds(true);
           throw new Error(prep.error);
         }
-        setPhase("wallet");
-        const signed = await signTx(prep.xdr, wallet);
+        return prep.xdr;
+      },
+      approve: async (_id, xdr) => {
+        const signed = await signTx(xdr, wallet);
         if ("error" in signed) {
           throw new Error(
             signed.error.kind === "declined"
-              ? `You declined document ${i + 1} in Varial. ${sent.current.size} of ${total} are sent; press the button to continue.`
+              ? `You declined one in Varial. The ones you approved before it are sent; press the button to continue.`
               : signed.error.message,
           );
         }
-        setPhase("recording");
-        const done = await submitSend(id, signed.signedXdr);
+        return signed.signedXdr;
+      },
+      record: async (id, signedXdr) => {
+        const done = await submitSend(id, signedXdr);
         if (!done.ok) throw new Error(done.error);
         sent.current.add(id);
         setSentCount(sent.current.size);
-      }
+      },
+      onProgress: setProgress,
+    });
+    setProgress(null);
+    if (res.error) {
+      setError(friendlyError(res.error));
+      setPhase("idle");
+      return;
+    }
+    try {
       setPhase("emailing");
       const fin = await finishBatchSend(batchId);
       if (!fin.ok) throw new Error(fin.error);
@@ -95,19 +108,19 @@ export function BulkSendButton({
 
   const busy = phase !== "idle";
   const label =
-    phase === "preparing"
-      ? `Preparing ${current} of ${total}…`
-      : phase === "wallet"
-        ? `Approve ${current} of ${total} in Varial…`
-        : phase === "recording"
-          ? `Recording ${current} of ${total}…`
-          : phase === "emailing"
-            ? "Emailing signers…"
-            : phase === "funding"
-              ? "Adding test XLM…"
-              : sentCount
-                ? `Continue sending (${sentCount} of ${total} sent)`
-                : `Send all ${total}`;
+    phase === "running" && progress
+      ? progress.waitingOn !== null
+        ? `Approve ${progress.waitingOn + 1} of ${progress.total} in Varial…`
+        : `Recording on Stellar (${sentCount} of ${total})…`
+      : phase === "running"
+        ? "Preparing…"
+        : phase === "emailing"
+          ? "Emailing signers…"
+          : phase === "funding"
+            ? "Adding test XLM…"
+            : sentCount
+              ? `Continue sending (${sentCount} of ${total} sent)`
+              : `Send all ${total}`;
 
   const errorNote = error && (
     <p className="note note-red" role="alert">
