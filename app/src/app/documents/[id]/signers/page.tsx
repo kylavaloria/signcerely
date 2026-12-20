@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { NewDocShell } from "@/components/NewDocShell";
 import { getDraftSigners, getOwnedDraft } from "@/lib/documents";
 import { requireUser } from "@/lib/profile";
+import { BatchNote } from "@/components/BatchNote";
+import { batchSummary } from "@/lib/batches";
 import { SignersStep } from "./SignersStep";
 import { noIndex } from "@/lib/site";
 
@@ -11,10 +13,11 @@ export default async function SignersPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const user = await requireUser();
   const doc = await getOwnedDraft(id, user.wallet_address);
-  const signers = await getDraftSigners(doc.id);
+  const [signers, batch] = await Promise.all([getDraftSigners(doc.id), batchSummary(doc.id, user.wallet_address)]);
 
   return (
     <NewDocShell step={2}>
+      {batch && <BatchNote title={batch.title} count={batch.count} what="These signers and this signing order go on" />}
       <SignersStep
         documentId={doc.id}
         title={doc.title}

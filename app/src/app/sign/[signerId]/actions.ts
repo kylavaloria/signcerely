@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { redirect } from "next/navigation";
+import { emailBatchCompletedIfDone, nudgeNextInBatch } from "@/lib/batches";
 import { DOCS_BUCKET } from "@/lib/documents";
 import { appUrl } from "@/lib/email";
 import { buildFinalPdf, type FinalSigner } from "@/lib/final-pdf";
@@ -251,7 +252,8 @@ export async function submitSign(signerId: string, signedXdr: string): Promise<{
       })
       .eq("id", a.doc.id);
     await db().from("document_events").insert({ document_id: a.doc.id, kind: "completed", tx_hash: hash });
-    await sendCompletedEmails(a.doc.id);
+    if (a.doc.batch_id) await emailBatchCompletedIfDone(a.doc.batch_id);
+    else await sendCompletedEmails(a.doc.id);
     return { ok: true, completed: true };
   }
 
@@ -262,7 +264,9 @@ export async function submitSign(signerId: string, signedXdr: string): Promise<{
       senderWallet: a.doc.sender_wallet,
       senderEmail: sender?.email ?? null,
       kind: "your-turn",
+      email: !a.doc.batch_id,
     });
+    if (a.doc.batch_id) await nudgeNextInBatch(a.doc.batch_id, a.signer.slot);
   }
   return { ok: true, completed: false };
 }

@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { NewDocShell } from "@/components/NewDocShell";
 import { getDraftFields, getDraftSigners, getOwnedDraft, signedPdfUrl } from "@/lib/documents";
 import { requireUser } from "@/lib/profile";
+import { BatchNote } from "@/components/BatchNote";
+import { batchSummary } from "@/lib/batches";
 import { SpotsEditor } from "./SpotsEditor";
 import { noIndex } from "@/lib/site";
 
@@ -14,10 +16,11 @@ export default async function SpotsPage({ params }: { params: Promise<{ id: stri
   const doc = await getOwnedDraft(id, user.wallet_address);
   const signers = await getDraftSigners(doc.id);
   if (signers.length < 2) redirect(`/documents/${doc.id}/signers`);
-  const [fields, pdfUrl] = await Promise.all([getDraftFields(doc.id), signedPdfUrl(doc.file_path!)]);
+  const [fields, pdfUrl, batch] = await Promise.all([getDraftFields(doc.id), signedPdfUrl(doc.file_path!), batchSummary(doc.id, user.wallet_address)]);
 
   return (
     <NewDocShell step={3}>
+      {batch && <BatchNote title={batch.title} count={batch.count} what="Boxes you place here go in the same spots on" />}
       <SpotsEditor
         documentId={doc.id}
         pdfUrl={pdfUrl}

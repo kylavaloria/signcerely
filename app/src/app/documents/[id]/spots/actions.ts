@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { batchIdOf, copyFieldsToBatch } from "@/lib/batches";
 import { fieldsSchema } from "@/lib/doc-rules";
 import { getDraftSigners, getOwnedDraft } from "@/lib/documents";
 import { getSession } from "@/lib/session";
@@ -36,6 +37,16 @@ export async function saveSpots(documentId: string, input: unknown, skip = false
   if (error) {
     console.error("save_draft_fields failed", error);
     return { error: "Couldn’t save the signature boxes. Please try again." };
+  }
+  // Bulk send: the same boxes go on every document in the batch.
+  const batchId = await batchIdOf(doc.id);
+  if (batchId) {
+    try {
+      await copyFieldsToBatch(doc.id, batchId, session.wallet);
+    } catch (e) {
+      console.error("copyFieldsToBatch failed", e);
+      return { error: "Couldn’t copy the boxes to every document. Please try again." };
+    }
   }
   redirect(`/documents/${doc.id}/review`);
 }
