@@ -4,8 +4,9 @@
 //   node scripts/list-test-cases.mjs --check  fail if the file is out of date
 import { readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, basename } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const out = join(root, "docs/TEST_CASES.md");
 const rel = (p) => relative(root, p).split("\\").join("/");
 
@@ -51,8 +52,12 @@ const suites = [
     cases: unitFiles.flatMap((f) => jsCases(f).map((c) => ({ ...c, file: f }))),
   },
   {
-    id: "CON", title: "Contract tests", tool: "Rust", run: "cargo test",
+    id: "CON", title: "Contract tests (baseline)", tool: "Rust", run: "cargo test -p signcerely",
     cases: rustCases(join(root, "contracts/signing/src/test.rs")).map((c) => ({ ...c, file: join(root, "contracts/signing/src/test.rs") })),
+  },
+  {
+    id: "ROLE", title: "Role contract tests", tool: "Rust", run: "cargo test -p signcerely-roles",
+    cases: rustCases(join(root, "contracts/signing-roles/src/test.rs")).map((c) => ({ ...c, file: join(root, "contracts/signing-roles/src/test.rs") })),
   },
   {
     id: "E2E", title: "End-to-end tests", tool: "Playwright", run: "cd app && npm run test:e2e",
@@ -74,7 +79,7 @@ const lines = [
   "",
   "| Suite | Tool | Cases | Run it with |",
   "|---|---|---|---|",
-  ...suites.map((s) => `| [${s.title}](#${s.title.toLowerCase().replace(/ /g, "-")}) | ${s.tool} | ${s.cases.length} | \`${s.run}\` |`),
+  ...suites.map((s) => `| [${s.title}](#${s.title.toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-")}) | ${s.tool} | ${s.cases.length} | \`${s.run}\` |`),
   "",
 ];
 for (const s of suites) {

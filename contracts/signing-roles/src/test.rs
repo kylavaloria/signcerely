@@ -1415,3 +1415,102 @@ fn the_sender_can_cancel_after_approvals() {
     );
     assert_eq!(s.try_sign(1, Some(FINAL)), Err(Error::NotPending));
 }
+
+// ---- Rejected paths by role ----
+
+#[test]
+fn a_witness_cannot_sign_twice() {
+    let s = setup();
+    s.create_roles(&["S", "W0", "W0"], true);
+    s.sign(0, None);
+    s.sign(1, None);
+    assert_eq!(s.try_sign(1, Some(FINAL)), Err(Error::AlreadySigned));
+}
+
+#[test]
+fn a_signer_cannot_sign_twice_with_roles() {
+    let s = setup();
+    s.create_roles(&["A", "S", "S"], false);
+    s.approve(0);
+    s.sign(1, None);
+    assert_eq!(s.try_sign(1, None), Err(Error::AlreadySigned));
+    assert_eq!(s.client.get_document(&h(&s.env, DOC)).signed_count, 1);
+}
+
+#[test]
+#[should_panic]
+fn a_witness_needs_to_approve_in_their_wallet() {
+    let s = setup();
+    s.create_roles(&["S", "W0"], true);
+    s.sign(0, None);
+    let proof = s.proof(&s.keys[1], 1, &s.w[1]);
+    // Take back the mocked approvals: the witness never approved.
+    s.env.set_auths(&[]);
+    s.client.sign(
+        &s.w[1],
+        &h(&s.env, DOC),
+        &1,
+        &proof,
+        &h(&s.env, IMG + 1),
+        &Some(h(&s.env, FINAL)),
+    );
+}
+
+#[test]
+#[should_panic]
+fn an_approver_needs_to_approve_the_decline_in_their_wallet() {
+    let s = setup();
+    s.create_roles(&["A", "S"], false);
+    let proof = s.proof(&s.keys[0], 0, &s.w[0]);
+    // Take back the mocked approvals: the approver never approved.
+    s.env.set_auths(&[]);
+    s.client.decline(&s.w[0], &h(&s.env, DOC), &0, &proof);
+}
+
+#[test]
+fn only_the_sender_can_cancel_a_role_document() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "S", "W1"], true);
+    assert_eq!(
+        s.client.try_cancel(&s.w[0], &h(e, DOC)),
+        Err(Ok(Error::NotSender))
+    );
+    // The sender must approve in their wallet too.
+    e.set_auths(&[]);
+    assert!(s.client.try_cancel(&s.sender, &h(e, DOC)).is_err());
+    assert_eq!(s.client.get_document(&h(e, DOC)).status, Status::Pending);
+}
+
+#[test]
+fn a_proof_for_one_slot_cannot_be_used_on_another_role() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "S"], false);
+    s.approve(0);
+    // The approver's invite secret, signing for the Signer slot.
+    let proof = s.proof(&s.keys[0], 1, &s.w[2]);
+    let res = s.client.try_sign(
+        &s.w[2],
+        &h(e, DOC),
+        &1,
+        &proof,
+        &h(e, IMG),
+        &Some(h(e, FINAL)),
+    );
+    assert!(res.is_err());
+    // The approver's own proof, made for slot 0, doesn't fit slot 1 either.
+    let proof = s.proof(&s.keys[0], 0, &s.w[2]);
+    let res = s.client.try_sign(
+        &s.w[2],
+        &h(e, DOC),
+        &1,
+        &proof,
+        &h(e, IMG),
+        &Some(h(e, FINAL)),
+    );
+    assert!(res.is_err());
+    // Nothing was recorded; the real signer can still sign.
+    assert_eq!(s.client.get_document(&h(e, DOC)).signed_count, 0);
+    s.sign(1, Some(FINAL));
+}
