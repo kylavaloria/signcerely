@@ -4,10 +4,21 @@ name: Deploy to testnet
 # Uses a throwaway testnet wallet funded by Friendbot, so no secrets are needed.
 on:
   workflow_dispatch:
+    inputs:
+      contract:
+        description: "Contract to deploy. signcerely is the baseline contract."
+        type: choice
+        options:
+          - signcerely_roles
+          - signcerely
+        default: signcerely_roles
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      CONTRACT: ${{ inputs.contract }}
+      WASM: target/wasm32v1-none/release/${{ inputs.contract }}.wasm
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -25,15 +36,35 @@ jobs:
       - name: Build
         run: stellar contract build
 
+      - name: Wasm hash
+        id: hash
+        run: |
+          HASH=$(sha256sum "$WASM" | cut -d' ' -f1)
+          echo "$HASH  $WASM"
+          echo "wasm_hash=$HASH" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Wasm hash"
+            echo
+            echo "\`$CONTRACT.wasm\`: \`$HASH\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Deploy
         id: deploy
         run: |
           CONTRACT_ID=$(stellar contract deploy \
-            --wasm target/wasm32v1-none/release/signcerely.wasm \
+            --wasm "$WASM" \
             --source-account deployer \
             --network testnet)
           echo "contract_id=$CONTRACT_ID" >> "$GITHUB_OUTPUT"
           echo "$CONTRACT_ID" > contract-id.txt
+
+      - name: Contract interface
+        run: |
+          stellar contract info interface \
+            --id "${{ steps.deploy.outputs.contract_id }}" \
+            --network testnet > interface.txt
+          cat interface.txt
 
       - name: Summary
         run: |
@@ -43,15 +74,34 @@ jobs:
             echo
             echo "| | |"
             echo "|---|---|"
+            echo "| Contract | \`$CONTRACT\` |"
             echo "| Contract ID | \`$ID\` |"
+            echo "| Wasm hash | \`${{ steps.hash.outputs.wasm_hash }}\` |"
             echo "| Explorer | https://stellar.expert/explorer/testnet/contract/$ID |"
             echo "| Commit | \`${GITHUB_SHA::7}\` |"
             echo
-            echo "Add to the app's \`.env.local\`:"
+            if [ "$CONTRACT" = "signcerely" ]; then
+              echo "Add to the app's \`.env.local\`:"
+              echo
+              echo '```'
+              echo "NEXT_PUBLIC_CONTRACT_ID=$ID"
+              echo '```'
+            else
+              echo "The app switches to this contract in Week 3. Add this ID to docs/DEPLOYMENTS.md:"
+              echo
+              echo '```'
+              echo "$ID"
+              echo '```'
+            fi
+            echo
+            echo "<details>"
+            echo "<summary>Contract interface</summary>"
             echo
             echo '```'
-            echo "NEXT_PUBLIC_CONTRACT_ID=$ID"
+            cat interface.txt
             echo '```'
+            echo
+            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -59,4 +109,4 @@ jobs:
           name: testnet-deployment
           path: |
             contract-id.txt
-            target/wasm32v1-none/release/signcerely.wasm
+            ${{ env.WASM }}
