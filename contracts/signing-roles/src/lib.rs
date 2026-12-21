@@ -8,6 +8,7 @@
 //! - the SHA-256 fingerprint of the original file (when it is sent),
 //! - one *signing slot* per invited person, each with a role (Approver, Signer,
 //!   or Witness bound to a Signer), and whether slots sign in order,
+//! - each approver's wallet approval and the ledger time it happened,
 //! - each signer's wallet approval, the fingerprint of the signature image
 //!   they used, and the ledger time it happened,
 //! - the fingerprint of the final signed copy (sent with the last signature).
@@ -134,6 +135,14 @@ pub struct Signature {
     pub signed_at: u64,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Approval {
+    /// The wallet that approved this slot.
+    pub approver: Address,
+    pub approved_at: u64,
+}
+
 /// What a fingerprint matches, for the Verify page.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -151,6 +160,8 @@ enum DataKey {
     Doc(BytesN<32>),
     /// (doc_id, slot) -> Signature
     Sig(BytesN<32>, u32),
+    /// (doc_id, slot) -> Approval
+    Approval(BytesN<32>, u32),
     /// (doc_id, wallet) -> slot, so one wallet can't fill two slots.
     Wallet(BytesN<32>, Address),
     OriginalHash(BytesN<32>),
@@ -166,6 +177,16 @@ pub struct DocCreated {
     pub original_hash: BytesN<32>,
     pub signer_count: u32,
     pub in_order: bool,
+}
+
+#[contractevent(topics = ["doc", "approved"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DocApproved {
+    #[topic]
+    pub doc_id: BytesN<32>,
+    pub slot: u32,
+    pub approver: Address,
+    pub approved_count: u32,
 }
 
 #[contractevent(topics = ["doc", "signed"])]
@@ -274,6 +295,73 @@ impl SigningContract {
         Ok(())
     }
 
+    /// Approve `slot` as `approver`. Every Approver must approve before any
+    /// Signer or Witness can sign. When signing in order, Approvers go in slot
+    /// order among themselves. `invite_proof` is the same proof `sign` takes.
+    pub fn approve(
+        env: Env,
+        approver: Address,
+        doc_id: BytesN<32>,
+        slot: u32,
+        invite_proof: BytesN<64>,
+    ) -> Result<(), Error> {
+        approver.require_auth();
+
+        let doc_key = DataKey::Doc(doc_id.clone());
+        let mut doc = load_doc(&env, &doc_key)?;
+        if doc.status != Status::Pending {
+            return Err(Error::NotPending);
+        }
+        if role_at(&doc, slot)? != Role::Approver {
+            return Err(Error::WrongRole);
+        }
+        let invite_key = doc.invite_keys.get_unchecked(slot);
+        let store = env.storage().persistent();
+        // Reused for "this slot already acted".
+        if store.has(&DataKey::Approval(doc_id.clone(), slot)) {
+            return Err(Error::AlreadySigned);
+        }
+        if store.has(&DataKey::Wallet(doc_id.clone(), approver.clone())) {
+            return Err(Error::WalletAlreadyUsed);
+        }
+        if doc.in_order {
+            for earlier in 0..slot {
+                if doc.roles.get_unchecked(earlier) == Role::Approver
+                    && !store.has(&DataKey::Approval(doc_id.clone(), earlier))
+                {
+                    return Err(Error::NotYourTurn);
+                }
+            }
+        }
+
+        check_invite(&env, &invite_key, &doc_id, slot, &approver, &invite_proof);
+
+        save(
+            &env,
+            &DataKey::Approval(doc_id.clone(), slot),
+            &Approval {
+                approver: approver.clone(),
+                approved_at: env.ledger().timestamp(),
+            },
+        );
+        save(
+            &env,
+            &DataKey::Wallet(doc_id.clone(), approver.clone()),
+            &slot,
+        );
+        doc.approved_count += 1;
+        save(&env, &doc_key, &doc);
+
+        DocApproved {
+            doc_id,
+            slot,
+            approver,
+            approved_count: doc.approved_count,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Sign `slot` as `signer`. `invite_proof` is the ed25519 signature, made
     /// with that slot's invite secret, over `invite_message(doc_id, slot,
     /// signer)`. The last signer must also pass the final signed copy's
@@ -297,6 +385,10 @@ impl SigningContract {
             return Err(Error::NotPending);
         }
         let invite_key = doc.invite_keys.get(slot).ok_or(Error::NoSuchSlot)?;
+        let role = role_at(&doc, slot)?;
+        if role == Role::Approver {
+            return Err(Error::WrongRole);
+        }
         let store = env.storage().persistent();
         if store.has(&DataKey::Sig(doc_id.clone(), slot)) {
             return Err(Error::AlreadySigned);
@@ -304,15 +396,22 @@ impl SigningContract {
         if store.has(&DataKey::Wallet(doc_id.clone(), signer.clone())) {
             return Err(Error::WalletAlreadyUsed);
         }
-        if doc.in_order {
+        if doc.approved_count < count_role(&doc.roles, Role::Approver) {
+            return Err(Error::ApprovalPending);
+        }
+        // Witness binding is enforced separately, so only Signers wait here.
+        if doc.in_order && role == Role::Signer {
             for earlier in 0..slot {
-                if !store.has(&DataKey::Sig(doc_id.clone(), earlier)) {
+                if doc.roles.get_unchecked(earlier) == Role::Signer
+                    && !store.has(&DataKey::Sig(doc_id.clone(), earlier))
+                {
                     return Err(Error::NotYourTurn);
                 }
             }
         }
 
-        let is_last = doc.signed_count + 1 == doc.invite_keys.len();
+        let is_last = doc.signed_count + 1
+            == count_role(&doc.roles, Role::Signer) + count_role(&doc.roles, Role::Witness);
         match (&final_hash, is_last) {
             (None, true) => return Err(Error::FinalHashRequired),
             (Some(_), false) => return Err(Error::FinalHashNotExpected),
@@ -483,6 +582,20 @@ fn check_invite(
 ) {
     let msg = build_message(env, doc_id, slot, signer);
     env.crypto().ed25519_verify(invite_key, &msg, proof);
+}
+
+fn count_role(roles: &Vec<Role>, role: Role) -> u32 {
+    let mut n = 0;
+    for r in roles.iter() {
+        if r == role {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn role_at(doc: &Document, slot: u32) -> Result<Role, Error> {
+    doc.roles.get(slot).ok_or(Error::NoSuchSlot)
 }
 
 /// Check the roles for `n` slots. Returns InvalidRoles unless:

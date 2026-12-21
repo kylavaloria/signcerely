@@ -189,6 +189,30 @@ impl Setup<'_> {
         );
     }
 
+    fn create_roles(&self, spec: &[&str], in_order: bool) {
+        self.try_create_roles(spec, in_order).unwrap();
+    }
+
+    fn approve(&self, slot: u32) {
+        let wallet = &self.w[slot as usize];
+        let proof = self.proof(&self.keys[slot as usize], slot, wallet);
+        self.client
+            .approve(wallet, &h(&self.env, DOC), &slot, &proof);
+    }
+
+    fn try_approve(&self, slot: u32) -> Result<(), Error> {
+        let wallet = &self.w[slot as usize];
+        let proof = self.proof(&self.keys[slot as usize], slot, wallet);
+        match self
+            .client
+            .try_approve(wallet, &h(&self.env, DOC), &slot, &proof)
+        {
+            Ok(_) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(_)) => panic!("host error"),
+        }
+    }
+
     fn try_sign(&self, slot: u32, final_hash: Option<u8>) -> Result<(), Error> {
         let wallet = &self.w[slot as usize];
         let proof = self.proof(&self.keys[slot as usize], slot, wallet);
@@ -906,4 +930,167 @@ fn a_witness_can_be_bound_to_a_later_signer() {
     s.try_create_roles(&["W1", "S"], true).unwrap();
     let doc = s.client.get_document(&h(&s.env, DOC));
     assert_eq!(doc.witness_targets.get(0), Some(Some(1)));
+}
+
+// ---- Approvals ----
+
+#[test]
+fn approvals_unlock_signing() {
+    let s = setup();
+    s.create_roles(&["A", "S", "S"], true);
+    assert_eq!(s.try_sign(1, None), Err(Error::ApprovalPending));
+    s.approve(0);
+    s.sign(1, None);
+    s.sign(2, Some(FINAL));
+    let doc = s.client.get_document(&h(&s.env, DOC));
+    assert_eq!(doc.status, Status::Completed);
+    assert_eq!(doc.approved_count, 1);
+}
+
+#[test]
+fn signers_wait_for_every_approval_even_all_at_once() {
+    let s = setup();
+    s.create_roles(&["A", "A", "S"], false);
+    s.approve(1);
+    assert_eq!(s.try_sign(2, Some(FINAL)), Err(Error::ApprovalPending));
+    s.approve(0);
+    s.sign(2, Some(FINAL));
+}
+
+#[test]
+fn approvers_go_in_slot_order_when_in_order() {
+    let s = setup();
+    s.create_roles(&["A", "A", "S"], true);
+    assert_eq!(s.try_approve(1), Err(Error::NotYourTurn));
+    s.approve(0);
+    s.approve(1);
+    assert_eq!(s.client.get_document(&h(&s.env, DOC)).approved_count, 2);
+}
+
+#[test]
+fn approvers_any_order_when_all_at_once() {
+    let s = setup();
+    s.create_roles(&["A", "A", "S"], false);
+    s.approve(1);
+    s.approve(0);
+    assert_eq!(s.client.get_document(&h(&s.env, DOC)).approved_count, 2);
+}
+
+#[test]
+fn approvers_go_first_wherever_they_sit() {
+    let s = setup();
+    s.create_roles(&["S", "A"], true);
+    assert_eq!(s.try_sign(0, Some(FINAL)), Err(Error::ApprovalPending));
+    s.approve(1);
+    s.sign(0, Some(FINAL));
+    assert_eq!(
+        s.client.get_document(&h(&s.env, DOC)).status,
+        Status::Completed
+    );
+}
+
+#[test]
+fn signers_keep_their_order_around_approvers() {
+    let s = setup();
+    s.create_roles(&["S", "A", "S"], true);
+    s.approve(1);
+    assert_eq!(s.try_sign(2, Some(FINAL)), Err(Error::NotYourTurn));
+    s.sign(0, None);
+    s.sign(2, Some(FINAL));
+}
+
+#[test]
+fn only_approvers_approve_and_approvers_cannot_sign() {
+    let s = setup();
+    s.create_roles(&["A", "S"], false);
+    assert_eq!(s.try_approve(1), Err(Error::WrongRole));
+    assert_eq!(s.try_sign(0, None), Err(Error::WrongRole));
+}
+
+#[test]
+fn approving_twice_fails() {
+    let s = setup();
+    s.create_roles(&["A", "S"], false);
+    s.approve(0);
+    assert_eq!(s.try_approve(0), Err(Error::AlreadySigned));
+}
+
+#[test]
+fn one_wallet_cannot_be_approver_and_signer() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "S"], false);
+    s.approve(0);
+    // w0 also holds slot 1's invite but already approved slot 0.
+    let proof = s.proof(&s.keys[1], 1, &s.w[0]);
+    assert_eq!(
+        s.client.try_sign(
+            &s.w[0],
+            &h(e, DOC),
+            &1,
+            &proof,
+            &h(e, IMG),
+            &Some(h(e, FINAL))
+        ),
+        Err(Ok(Error::WalletAlreadyUsed))
+    );
+}
+
+#[test]
+fn approval_needs_the_right_invite() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "A", "S"], false);
+    // Slot 0's invitee tries to approve slot 1 with their own invite secret.
+    let proof = s.proof(&s.keys[0], 1, &s.w[0]);
+    let res = s.client.try_approve(&s.w[0], &h(e, DOC), &1, &proof);
+    assert!(res.is_err());
+    // Nothing was recorded; the real invitee can still approve.
+    assert_eq!(s.client.get_document(&h(e, DOC)).approved_count, 0);
+    s.approve(1);
+}
+
+#[test]
+#[should_panic]
+fn approval_needs_the_approver_to_approve_in_their_wallet() {
+    let s = setup();
+    s.create_roles(&["A", "S"], false);
+    let proof = s.proof(&s.keys[0], 0, &s.w[0]);
+    // Take back the mocked approvals: the approver never approved.
+    s.env.set_auths(&[]);
+    s.client.approve(&s.w[0], &h(&s.env, DOC), &0, &proof);
+}
+
+#[test]
+fn approving_a_closed_missing_or_unknown_document_fails() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "S"], false);
+    let proof = s.proof(&s.keys[0], 7, &s.w[0]);
+    assert_eq!(
+        s.client.try_approve(&s.w[0], &h(e, DOC), &7, &proof),
+        Err(Ok(Error::NoSuchSlot))
+    );
+    assert_eq!(
+        s.client.try_approve(&s.w[0], &h(e, 77), &0, &proof),
+        Err(Ok(Error::NotFound))
+    );
+    s.client.cancel(&s.sender, &h(e, DOC));
+    assert_eq!(s.try_approve(0), Err(Error::NotPending));
+}
+
+#[test]
+fn approvals_never_count_toward_completion() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    s.approve(0);
+    assert_eq!(s.try_sign(1, None), Err(Error::FinalHashRequired));
+}
+
+#[test]
+fn approving_emits_an_event() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    s.approve(0);
+    assert_eq!(event_names(&s.env), ["approved"]);
 }
