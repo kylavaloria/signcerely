@@ -1094,3 +1094,164 @@ fn approving_emits_an_event() {
     s.approve(0);
     assert_eq!(event_names(&s.env), ["approved"]);
 }
+
+// ---- Witnesses ----
+
+#[test]
+fn a_witness_signs_only_after_their_signer() {
+    let s = setup();
+    s.create_roles(&["S", "W0"], true);
+    assert_eq!(s.try_sign(1, Some(FINAL)), Err(Error::WitnessTooEarly));
+    s.sign(0, None);
+    s.sign(1, Some(FINAL));
+    assert_eq!(
+        s.client.get_document(&h(&s.env, DOC)).status,
+        Status::Completed
+    );
+}
+
+#[test]
+fn witness_binding_applies_even_all_at_once() {
+    let s = setup();
+    s.create_roles(&["S", "W0"], false);
+    assert_eq!(s.try_sign(1, Some(FINAL)), Err(Error::WitnessTooEarly));
+}
+
+#[test]
+fn a_witness_bound_to_a_later_signer_waits_for_them() {
+    let s = setup();
+    s.create_roles(&["W1", "S"], true);
+    assert_eq!(s.try_sign(0, None), Err(Error::WitnessTooEarly));
+    s.sign(1, None);
+    s.sign(0, Some(FINAL));
+}
+
+#[test]
+fn a_witness_does_not_wait_for_other_signers() {
+    let s = setup();
+    s.create_roles(&["S", "W0", "S"], true);
+    s.sign(0, None);
+    s.sign(1, None);
+    s.sign(2, Some(FINAL));
+}
+
+#[test]
+fn signers_do_not_wait_for_witnesses() {
+    let s = setup();
+    s.create_roles(&["S", "W0", "S"], true);
+    s.sign(0, None);
+    s.sign(2, None);
+    s.sign(1, Some(FINAL));
+}
+
+#[test]
+fn two_witnesses_for_one_signer_sign_in_any_order() {
+    let s = setup();
+    s.create_roles(&["S", "W0", "W0"], true);
+    s.sign(0, None);
+    s.sign(2, None);
+    s.sign(1, Some(FINAL));
+}
+
+#[test]
+fn a_witness_waits_for_approvals_first() {
+    let s = setup();
+    s.create_roles(&["A", "S", "W1"], true);
+    assert_eq!(s.try_sign(2, Some(FINAL)), Err(Error::ApprovalPending));
+}
+
+#[test]
+fn the_signer_cannot_be_their_own_witness() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["S", "W0"], false);
+    s.sign(0, None);
+    // w0 also holds slot 1's invite but already signed slot 0.
+    let proof = s.proof(&s.keys[1], 1, &s.w[0]);
+    assert_eq!(
+        s.client.try_sign(
+            &s.w[0],
+            &h(e, DOC),
+            &1,
+            &proof,
+            &h(e, IMG),
+            &Some(h(e, FINAL))
+        ),
+        Err(Ok(Error::WalletAlreadyUsed))
+    );
+}
+
+#[test]
+fn the_last_witness_completes_the_lease() {
+    let s = setup();
+    s.create_roles(&["A", "S", "W1", "W1"], true);
+    s.approve(0);
+    s.sign(1, None);
+    s.sign(2, None);
+    s.sign(3, Some(FINAL));
+    let doc = s.client.get_document(&h(&s.env, DOC));
+    assert_eq!(doc.status, Status::Completed);
+    assert_eq!(doc.signed_count, 3);
+    assert_eq!(doc.approved_count, 1);
+}
+
+// ---- Decline and cancel with roles ----
+
+#[test]
+fn an_approver_can_decline_before_approving() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    s.try_decline(0).unwrap();
+    assert_eq!(
+        s.client.get_document(&h(&s.env, DOC)).status,
+        Status::Declined
+    );
+    assert_eq!(s.try_approve(0), Err(Error::NotPending));
+    assert_eq!(s.try_sign(1, Some(FINAL)), Err(Error::NotPending));
+}
+
+#[test]
+fn an_approver_cannot_decline_after_approving() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    s.approve(0);
+    assert_eq!(s.try_decline(0), Err(Error::AlreadySigned));
+    assert_eq!(
+        s.client.get_document(&h(&s.env, DOC)).status,
+        Status::Pending
+    );
+}
+
+#[test]
+fn a_witness_can_decline() {
+    let s = setup();
+    s.create_roles(&["S", "W0"], true);
+    s.sign(0, None);
+    s.try_decline(1).unwrap();
+    assert_eq!(
+        s.client.get_document(&h(&s.env, DOC)).status,
+        Status::Declined
+    );
+}
+
+#[test]
+fn signing_after_a_decline_fails() {
+    let s = setup();
+    s.create_roles(&["A", "S", "S"], false);
+    s.approve(0);
+    s.try_decline(1).unwrap();
+    assert_eq!(s.try_sign(2, Some(FINAL)), Err(Error::NotPending));
+}
+
+#[test]
+fn the_sender_can_cancel_after_approvals() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    s.approve(0);
+    s.client.cancel(&s.sender, &h(&s.env, DOC));
+    assert_eq!(
+        s.client.get_document(&h(&s.env, DOC)).status,
+        Status::Cancelled
+    );
+    assert_eq!(s.try_sign(1, Some(FINAL)), Err(Error::NotPending));
+}

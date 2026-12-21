@@ -362,9 +362,9 @@ impl SigningContract {
         Ok(())
     }
 
-    /// Sign `slot` as `signer`. `invite_proof` is the ed25519 signature, made
+    /// Sign `slot` as a Signer or Witness. `invite_proof` is the ed25519 signature, made
     /// with that slot's invite secret, over `invite_message(doc_id, slot,
-    /// signer)`. The last signer must also pass the final signed copy's
+    /// signer)`. The last Signer or Witness must also pass the final signed copy's
     /// fingerprint, which completes the document.
     ///
     /// An invalid `invite_proof` aborts the transaction.
@@ -399,7 +399,17 @@ impl SigningContract {
         if doc.approved_count < count_role(&doc.roles, Role::Approver) {
             return Err(Error::ApprovalPending);
         }
-        // Witness binding is enforced separately, so only Signers wait here.
+        // A Witness waits for the Signer they are bound to, and no one else.
+        if role == Role::Witness {
+            let target = doc
+                .witness_targets
+                .get_unchecked(slot)
+                .ok_or(Error::InvalidRoles)?;
+            if !store.has(&DataKey::Sig(doc_id.clone(), target)) {
+                return Err(Error::WitnessTooEarly);
+            }
+        }
+        // Only Signers wait for earlier Signers.
         if doc.in_order && role == Role::Signer {
             for earlier in 0..slot {
                 if doc.roles.get_unchecked(earlier) == Role::Signer
@@ -469,8 +479,9 @@ impl SigningContract {
         Ok(())
     }
 
-    /// The invitee for `slot` declines. The document stops; no one else can
-    /// sign it. Needs the same invite proof as `sign`.
+    /// The invitee for `slot`, in any role, declines before acting on it. The
+    /// document stops; no one else can approve or sign it. Needs the same
+    /// invite proof as `sign`.
     pub fn decline(
         env: Env,
         signer: Address,
@@ -492,6 +503,13 @@ impl SigningContract {
         {
             return Err(Error::AlreadySigned);
         }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::Approval(doc_id.clone(), slot))
+        {
+            return Err(Error::AlreadySigned);
+        }
         check_invite(&env, &invite_key, &doc_id, slot, &signer, &invite_proof);
 
         doc.status = Status::Declined;
@@ -505,7 +523,7 @@ impl SigningContract {
         Ok(())
     }
 
-    /// The sender cancels a document that is still waiting for signatures.
+    /// The sender cancels a document that is still pending.
     pub fn cancel(env: Env, sender: Address, doc_id: BytesN<32>) -> Result<(), Error> {
         sender.require_auth();
         let doc_key = DataKey::Doc(doc_id.clone());
