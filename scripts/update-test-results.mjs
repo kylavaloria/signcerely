@@ -30,7 +30,7 @@ const SUITES = [
     workflow: "contract.yml",
     name: "Contract tests",
     tool: "Rust",
-    covers: "Signing order, approvals, invite proofs, one wallet per spot, decline, cancel, final fingerprint, events",
+    covers: "Signing order, invite proofs, one wallet per spot, decline, cancel, final fingerprint, events, and the role contract: approvals, witness binding, role-ordered signing, instance TTL",
     parse: cargo,
   },
   {
