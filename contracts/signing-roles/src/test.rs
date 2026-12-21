@@ -4,8 +4,8 @@ extern crate std;
 use super::*;
 use ed25519_dalek::{Signer as _, SigningKey};
 use soroban_sdk::{
-    testutils::{storage::Persistent as _, Address as _, Events as _, Ledger as _},
-    xdr, Address, BytesN, Env, Vec,
+    testutils::{storage::Persistent as _, Address as _, Deployer as _, Events as _, Ledger as _},
+    xdr, Address, BytesN, Env, Event as _, Vec,
 };
 
 const T0: u64 = 1_762_560_000;
@@ -813,6 +813,166 @@ fn every_stored_entry_lives_about_30_days() {
             assert_eq!(e.storage().persistent().get_ttl(key), BUMP_TO);
         }
     });
+}
+
+// ---- Storage lifetime ----
+
+#[test]
+fn creating_a_document_extends_the_contract_instance_and_code() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    let id = &s.client.address;
+    assert_eq!(s.env.deployer().get_contract_instance_ttl(id), BUMP_TO);
+    assert_eq!(s.env.deployer().get_contract_code_ttl(id), BUMP_TO);
+}
+
+/// Move the ledger forward by less than 30 days, so nothing archives.
+fn advance(e: &Env) {
+    e.ledger()
+        .with_mut(|l| l.sequence_number += BUMP_TO - BUMP_THRESHOLD + 1);
+}
+
+#[test]
+fn every_write_extends_the_instance_again() {
+    let s = setup();
+    let e = &s.env;
+    let id = &s.client.address;
+    s.create_roles(&["A", "S", "S"], false);
+
+    advance(e);
+    assert!(e.deployer().get_contract_instance_ttl(id) < BUMP_THRESHOLD);
+    s.approve(0);
+    assert_eq!(e.deployer().get_contract_instance_ttl(id), BUMP_TO);
+
+    advance(e);
+    s.sign(1, None);
+    assert_eq!(e.deployer().get_contract_instance_ttl(id), BUMP_TO);
+
+    // Decline on a second document.
+    s.create_doc(2, 12, 2, false);
+    advance(e);
+    let proof = s.proof_for(2, &s.keys[0], 0, &s.w[0]);
+    s.client.decline(&s.w[0], &h(e, 2), &0, &proof);
+    assert_eq!(e.deployer().get_contract_instance_ttl(id), BUMP_TO);
+
+    // Cancel on a third document.
+    s.create_doc(3, 13, 2, false);
+    advance(e);
+    s.client.cancel(&s.sender, &h(e, 3));
+    assert_eq!(e.deployer().get_contract_instance_ttl(id), BUMP_TO);
+    assert_eq!(e.deployer().get_contract_code_ttl(id), BUMP_TO);
+}
+
+#[test]
+fn approvals_signatures_and_role_entries_live_about_30_days() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "S"], true);
+    s.approve(0);
+    s.sign(1, Some(FINAL));
+    let keys = [
+        DataKey::Doc(h(e, DOC)),
+        DataKey::OriginalHash(h(e, ORIGINAL)),
+        DataKey::FinalHash(h(e, FINAL)),
+        DataKey::Approval(h(e, DOC), 0),
+        DataKey::Sig(h(e, DOC), 1),
+        DataKey::Wallet(h(e, DOC), s.w[0].clone()),
+        DataKey::Wallet(h(e, DOC), s.w[1].clone()),
+    ];
+    e.as_contract(&s.client.address, || {
+        for key in keys.iter() {
+            assert_eq!(e.storage().persistent().get_ttl(key), BUMP_TO);
+        }
+    });
+}
+
+// ---- Events and reads ----
+
+#[test]
+fn created_event_counts_each_role() {
+    let s = setup();
+    s.create_roles(&["A", "S", "W1", "W1"], true);
+    let want = DocCreated {
+        doc_id: h(&s.env, DOC),
+        sender: s.sender.clone(),
+        original_hash: h(&s.env, ORIGINAL),
+        participant_count: 4,
+        signer_count: 1,
+        witness_count: 2,
+        approver_count: 1,
+        in_order: true,
+    };
+    let events = s.env.events().all();
+    assert_eq!(events.events().len(), 1);
+    assert_eq!(events.events()[0], want.to_xdr(&s.env, &s.client.address));
+}
+
+#[test]
+fn signed_and_declined_events_carry_the_role() {
+    let s = setup();
+    s.create_roles(&["S", "W0"], false);
+    s.sign(0, None);
+    s.sign(1, Some(FINAL));
+    let want = DocSigned {
+        doc_id: h(&s.env, DOC),
+        slot: 1,
+        signer: s.w[1].clone(),
+        role: Role::Witness,
+        image_hash: h(&s.env, IMG + 1),
+        signed_count: 2,
+    };
+    let events = s.env.events().all();
+    assert_eq!(events.events()[0], want.to_xdr(&s.env, &s.client.address));
+
+    let s = setup();
+    s.create_roles(&["A", "S"], false);
+    s.try_decline(0).unwrap();
+    let want = DocDeclined {
+        doc_id: h(&s.env, DOC),
+        slot: 0,
+        signer: s.w[0].clone(),
+        role: Role::Approver,
+    };
+    let events = s.env.events().all();
+    assert_eq!(events.events()[0], want.to_xdr(&s.env, &s.client.address));
+}
+
+#[test]
+fn get_approvals_lists_one_entry_per_slot() {
+    let s = setup();
+    let e = &s.env;
+    s.create_roles(&["A", "S", "A"], false);
+    let none = s.client.get_approvals(&h(e, DOC));
+    assert_eq!(none.len(), 3);
+    assert!(none.iter().all(|a| a.is_none()));
+
+    s.approve(0);
+    let got = s.client.get_approvals(&h(e, DOC));
+    assert_eq!(
+        got.get(0).unwrap(),
+        Some(Approval {
+            approver: s.w[0].clone(),
+            approved_at: T0
+        })
+    );
+    assert!(got.get(1).unwrap().is_none());
+    assert!(got.get(2).unwrap().is_none());
+
+    assert_eq!(
+        s.client.try_get_approvals(&h(e, 77)),
+        Err(Ok(Error::NotFound))
+    );
+}
+
+#[test]
+fn get_signatures_leaves_approver_slots_empty() {
+    let s = setup();
+    s.create_roles(&["A", "S"], true);
+    s.approve(0);
+    s.sign(1, Some(FINAL));
+    let sigs = s.client.get_signatures(&h(&s.env, DOC));
+    assert!(sigs.get(0).unwrap().is_none());
+    assert_eq!(sigs.get(1).unwrap().unwrap().signer, s.w[1]);
 }
 
 #[test]

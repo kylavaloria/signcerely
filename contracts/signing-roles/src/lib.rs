@@ -22,6 +22,12 @@
 //! (`invite_message`), and their wallet approves the transaction. The contract
 //! checks both, then binds that wallet to the slot. A copied proof is useless
 //! to anyone else because it names the invitee's wallet.
+//!
+//! ## Storage lifetime
+//! Every write extends the document's entries, the contract instance and its
+//! code by about 30 days (`BUMP_TO`). If a record still archives, it can be
+//! restored with a RestoreFootprint transaction, or automatically through a
+//! transaction's restore list.
 #![no_std]
 
 use soroban_sdk::{
@@ -175,7 +181,10 @@ pub struct DocCreated {
     pub doc_id: BytesN<32>,
     pub sender: Address,
     pub original_hash: BytesN<32>,
+    pub participant_count: u32,
     pub signer_count: u32,
+    pub witness_count: u32,
+    pub approver_count: u32,
     pub in_order: bool,
 }
 
@@ -196,6 +205,7 @@ pub struct DocSigned {
     pub doc_id: BytesN<32>,
     pub slot: u32,
     pub signer: Address,
+    pub role: Role,
     pub image_hash: BytesN<32>,
     pub signed_count: u32,
 }
@@ -215,6 +225,7 @@ pub struct DocDeclined {
     pub doc_id: BytesN<32>,
     pub slot: u32,
     pub signer: Address,
+    pub role: Role,
 }
 
 #[contractevent(topics = ["doc", "cancelled"])]
@@ -284,11 +295,15 @@ impl SigningContract {
         save(&env, &doc_key, &doc);
         save(&env, &orig_key, &doc_id);
 
+        bump_instance(&env);
         DocCreated {
             doc_id,
             sender,
             original_hash,
-            signer_count: n,
+            participant_count: n,
+            signer_count: count_role(&doc.roles, Role::Signer),
+            witness_count: count_role(&doc.roles, Role::Witness),
+            approver_count: count_role(&doc.roles, Role::Approver),
             in_order,
         }
         .publish(&env);
@@ -351,6 +366,7 @@ impl SigningContract {
         );
         doc.approved_count += 1;
         save(&env, &doc_key, &doc);
+        bump_instance(&env);
 
         DocApproved {
             doc_id,
@@ -458,6 +474,7 @@ impl SigningContract {
             doc_id: doc_id.clone(),
             slot,
             signer,
+            role,
             image_hash,
             signed_count: doc.signed_count,
         }
@@ -476,6 +493,7 @@ impl SigningContract {
         }
 
         save(&env, &doc_key, &doc);
+        bump_instance(&env);
         Ok(())
     }
 
@@ -512,12 +530,15 @@ impl SigningContract {
         }
         check_invite(&env, &invite_key, &doc_id, slot, &signer, &invite_proof);
 
+        let role = role_at(&doc, slot)?;
         doc.status = Status::Declined;
         save(&env, &doc_key, &doc);
+        bump_instance(&env);
         DocDeclined {
             doc_id,
             slot,
             signer,
+            role,
         }
         .publish(&env);
         Ok(())
@@ -536,6 +557,7 @@ impl SigningContract {
         }
         doc.status = Status::Cancelled;
         save(&env, &doc_key, &doc);
+        bump_instance(&env);
         DocCancelled { doc_id }.publish(&env);
         Ok(())
     }
@@ -553,6 +575,7 @@ impl SigningContract {
     }
 
     /// One entry per slot, in signing order; `None` where not signed yet.
+    /// Approver slots are always `None` here; use `get_approvals` for them.
     pub fn get_signatures(env: Env, doc_id: BytesN<32>) -> Result<Vec<Option<Signature>>, Error> {
         let doc = load_doc(&env, &DataKey::Doc(doc_id.clone()))?;
         let mut out = Vec::new(&env);
@@ -561,6 +584,22 @@ impl SigningContract {
                 env.storage()
                     .persistent()
                     .get(&DataKey::Sig(doc_id.clone(), i)),
+            );
+        }
+        Ok(out)
+    }
+
+    /// One entry per slot, in slot order: `Some` for an Approver slot that has
+    /// approved, `None` otherwise. Free to simulate, used by the app and
+    /// verifiers.
+    pub fn get_approvals(env: Env, doc_id: BytesN<32>) -> Result<Vec<Option<Approval>>, Error> {
+        let doc = load_doc(&env, &DataKey::Doc(doc_id.clone()))?;
+        let mut out = Vec::new(&env);
+        for i in 0..doc.invite_keys.len() {
+            out.push_back(
+                env.storage()
+                    .persistent()
+                    .get(&DataKey::Approval(doc_id.clone(), i)),
             );
         }
         Ok(out)
@@ -600,6 +639,12 @@ fn check_invite(
 ) {
     let msg = build_message(env, doc_id, slot, signer);
     env.crypto().ed25519_verify(invite_key, &msg, proof);
+}
+
+/// Extends the contract instance and its Wasm code, so the contract itself
+/// can't be archived while documents are still live.
+fn bump_instance(env: &Env) {
+    env.storage().instance().extend_ttl(BUMP_THRESHOLD, BUMP_TO);
 }
 
 fn count_role(roles: &Vec<Role>, role: Role) -> u32 {
