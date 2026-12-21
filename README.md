@@ -291,9 +291,11 @@ sequenceDiagram
 |---|---|
 | `app/` | Next.js web app |
 | `app/e2e/` | End-to-end tests |
-| `contracts/signing/` | Soroban smart contract |
+| `contracts/signing/` | Soroban smart contract (baseline, used by the live app) |
+| `contracts/signing-roles/` | Role-enforced Soroban contract (Approver, Signer, Witness) |
+| `docs/DEPLOYMENTS.md` | Testnet contract IDs, Wasm hashes and deploy links |
 | `supabase/` | Database migrations and local config |
-| `scripts/` | Contract deploy script |
+| `scripts/` | Contract deploy scripts |
 | `.github/workflows/` | CI/CD workflows (see [CI/CD](#-cicd)) |
 
 <br />
@@ -301,6 +303,8 @@ sequenceDiagram
 <a id="smart-contract"></a>
 
 ## 🔷 Smart contract
+
+This table describes the baseline contract that signcerely.site uses today.
 
 | Function | Who calls it | Notes |
 |---|---|---|
@@ -333,6 +337,54 @@ invitee's wallet.
 [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CDS3E7DNMFRC6XOJXK3F5ID32Y36RGR3PAXKZOR3NC3AYSERIO2XQ4ZV).
 Each user pays their own small network fee in XLM.
 
+### Role-enforced contract (testnet)
+
+Each participant is an Approver, a Signer or a Witness bound to a Signer. All Approvers approve before anyone signs, and a Witness signs only after their Signer. Copy-Only recipients are off-chain: they have no spot on the contract and get the signed copy by email. The app switches to this contract in a later update; documents already created on the baseline contract stay on it and stay verifiable.
+
+| Function | Who calls it | Notes |
+|---|---|---|
+| `create(sender, doc_id, original_hash, invite_keys, roles, witness_targets, in_order)` | Sender | 2–20 unique invite keys; at least one Signer; each Witness is bound to a Signer's slot |
+| `approve(approver, doc_id, slot, invite_proof)` | Approver | Approver spots only; one wallet per document |
+| `sign(signer, doc_id, slot, invite_proof, image_hash, final_hash?)` | Signer or Witness | After all approvals; a Witness also waits for their Signer; `final_hash` only on the last signature |
+| `decline(signer, doc_id, slot, invite_proof)` | Any participant | Before they've acted; stops the document |
+| `cancel(sender, doc_id)` | Sender | Only while pending |
+| `invite_message(doc_id, slot, signer)` | Anyone (read) | The exact bytes an invite proof signs |
+| `get_document(doc_id)` | Anyone (read) | Status, roles, witness bindings, counts, fingerprints, times |
+| `get_signatures(doc_id)` | Anyone (read) | One entry per slot; Approver spots stay empty |
+| `get_approvals(doc_id)` | Anyone (read) | One entry per slot; only Approver spots that approved |
+| `find_by_hash(hash)` | Anyone (read) | `Original(id)`, `Final(id)` or `None` |
+
+Events: `doc/created` (with counts per role), `doc/approved`, `doc/signed` (with role), `doc/completed`, `doc/declined` (with role), `doc/cancelled`.
+
+<details>
+<summary><b>Ordering rules</b></summary>
+<br />
+
+- Approvers go first: all must approve before any Signer or Witness signs.
+- With "one after another", Approvers approve in slot order among themselves, and Signers sign in slot order among themselves.
+- A Witness signs only after their bound Signer, in either mode.
+- Approvals don't count toward completion; the last Signer or Witness adds the final copy's fingerprint.
+- Anyone can decline before they've acted; the sender can cancel while it's pending.
+
+</details>
+
+A lease with a property manager, a tenant, two witnesses and a copy for the owner:
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#eef4fd","primaryTextColor":"#12305c","primaryBorderColor":"#1f6fd6","lineColor":"#2f7ae5","textColor":"#2f7ae5","edgeLabelBackground":"#ffdd1f","clusterBkg":"#f7faff","clusterBorder":"#1f6fd6","titleColor":"#12305c","actorBkg":"#1f6fd6","actorBorder":"#12305c","actorTextColor":"#ffffff","actorLineColor":"#2f7ae5","signalColor":"#2f7ae5","signalTextColor":"#2f7ae5","noteBkgColor":"#ffdd1f","noteBorderColor":"#c9a800","noteTextColor":"#12305c","sequenceNumberColor":"#ffffff"}}}%%
+flowchart LR
+  pm["Approver<br/>property manager"] --> tenant["Signer<br/>tenant"]
+  tenant --> w1["Witness 1"]
+  tenant --> w2["Witness 2"]
+  w1 --> done(["Completed"])
+  w2 --> done
+  done -.->|"signed copy by email"| owner["Copy-Only<br/>owner"]
+```
+
+**Storage lifetime:** every write extends the document's entries, the contract instance and its Wasm code by about 30 days. If a record archives anyway, it can be restored with a RestoreFootprint transaction or through a transaction's restore list.
+
+**Deployment:** contract ID [`CCRDGE2USN3SDICA2BZJ7CLJES4XYIBIBTKPP5FI4M35F2WBMOX6AF5J`](https://stellar.expert/explorer/testnet/contract/CCRDGE2USN3SDICA2BZJ7CLJES4XYIBIBTKPP5FI4M35F2WBMOX6AF5J), Wasm SHA-256 `e91321f4caea3ec1c429f26d29b4126c1592618f9b23493371a0c8c0960070d6`. Every deployment is listed in [docs/DEPLOYMENTS.md](docs/DEPLOYMENTS.md). There is no admin and no upgrade entrypoint.
+
 <br />
 
 <a id="run-it-locally"></a>
@@ -355,9 +407,12 @@ contract ID, a Resend key for email, and the Varial browser extension set to Tes
 
 ```bash
 cargo test                       # contract tests
+cargo test -p signcerely-roles   # role contract tests only
 stellar contract build           # build the WASM
 ./scripts/deploy-testnet.sh      # deploy and print the contract ID
 ```
+
+The deploy script takes an optional identity and contract name, `./scripts/deploy-testnet.sh [identity] [signcerely_roles|signcerely]` (default `signcerely_roles`). On Windows use `./scripts/deploy-testnet.ps1`, with the same arguments.
 
 No local setup? Open **Actions → Deploy to testnet → Run workflow**.
 
