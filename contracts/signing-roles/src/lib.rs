@@ -6,7 +6,8 @@
 //!
 //! The PDF itself never touches the chain. The contract stores:
 //! - the SHA-256 fingerprint of the original file (when it is sent),
-//! - one *signing slot* per invited person, and whether slots sign in order,
+//! - one *signing slot* per invited person, each with a role (Approver, Signer,
+//!   or Witness bound to a Signer), and whether slots sign in order,
 //! - each signer's wallet approval, the fingerprint of the signature image
 //!   they used, and the ledger time it happened,
 //! - the fingerprint of the final signed copy (sent with the last signature).
@@ -23,11 +24,11 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, xdr::ToXdr, Address,
-    Bytes, BytesN, Env, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, xdr::ToXdr, Address, Bytes,
+    BytesN, Env, Vec,
 };
 
-/// Smallest and largest number of signers a document may have.
+/// Smallest and largest number of participants (all roles) a document may have.
 pub const MIN_SIGNERS: u32 = 2;
 pub const MAX_SIGNERS: u32 = 20;
 
@@ -71,6 +72,24 @@ pub enum Error {
     HashInUse = 12,
     /// This wallet already signed another slot of this document.
     WalletAlreadyUsed = 13,
+    /// An Approver has not approved yet, so Signers cannot sign.
+    ApprovalPending = 14,
+    /// A Witness cannot sign before the Signer they are bound to.
+    WitnessTooEarly = 15,
+    /// This slot's role cannot do this.
+    WrongRole = 16,
+    /// The roles or witness bindings are not valid.
+    InvalidRoles = 17,
+}
+
+/// What a slot's holder does. Copy-Only recipients are off-chain and have no slot.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Role {
+    Signer = 0,
+    Witness = 1,
+    Approver = 2,
 }
 
 #[contracttype]
@@ -90,9 +109,14 @@ pub struct Document {
     pub original_hash: BytesN<32>,
     /// Public invite key per slot, in signing order.
     pub invite_keys: Vec<BytesN<32>>,
+    /// Role per slot, same order as `invite_keys`.
+    pub roles: Vec<Role>,
+    /// For a Witness, the slot of the Signer they are bound to; None for everyone else.
+    pub witness_targets: Vec<Option<u32>>,
     pub in_order: bool,
     pub status: Status,
     pub signed_count: u32,
+    pub approved_count: u32,
     pub created_at: u64,
     /// Fingerprint of the final stamped PDF; set when the last signer signs.
     pub final_hash: Option<BytesN<32>>,
@@ -187,13 +211,16 @@ impl SigningContract {
     /// Register a document for signing. Called by the sender, who approves in
     /// their wallet. `doc_id` is chosen by the app (e.g. SHA-256 of a UUID) so
     /// the app's database and the chain share one id. `invite_keys` holds the
-    /// public invite key for each signer, in signing order.
+    /// public invite key for each signer, in signing order. `roles` and
+    /// `witness_targets` line up with it (see `check_roles`).
     pub fn create(
         env: Env,
         sender: Address,
         doc_id: BytesN<32>,
         original_hash: BytesN<32>,
         invite_keys: Vec<BytesN<32>>,
+        roles: Vec<Role>,
+        witness_targets: Vec<Option<u32>>,
         in_order: bool,
     ) -> Result<(), Error> {
         sender.require_auth();
@@ -213,6 +240,7 @@ impl SigningContract {
                 }
             }
         }
+        check_roles(&roles, &witness_targets, n)?;
         let orig_key = DataKey::OriginalHash(original_hash.clone());
         if env.storage().persistent().has(&orig_key) {
             return Err(Error::HashInUse);
@@ -222,9 +250,12 @@ impl SigningContract {
             sender: sender.clone(),
             original_hash: original_hash.clone(),
             invite_keys,
+            roles,
+            witness_targets,
             in_order,
             status: Status::Pending,
             signed_count: 0,
+            approved_count: 0,
             created_at: env.ledger().timestamp(),
             final_hash: None,
             completed_at: None,
@@ -307,7 +338,11 @@ impl SigningContract {
                 signed_at: now,
             },
         );
-        save(&env, &DataKey::Wallet(doc_id.clone(), signer.clone()), &slot);
+        save(
+            &env,
+            &DataKey::Wallet(doc_id.clone(), signer.clone()),
+            &slot,
+        );
         doc.signed_count += 1;
 
         DocSigned {
@@ -450,11 +485,40 @@ fn check_invite(
     env.crypto().ed25519_verify(invite_key, &msg, proof);
 }
 
+/// Check the roles for `n` slots. Returns InvalidRoles unless:
+/// - `roles` and `targets` both have `n` entries,
+/// - at least one slot is a Signer,
+/// - every Witness has a target that is another slot, in range, held by a Signer
+///   (earlier or later in the list),
+/// - no one else has a target.
+fn check_roles(roles: &Vec<Role>, targets: &Vec<Option<u32>>, n: u32) -> Result<(), Error> {
+    if roles.len() != n || targets.len() != n {
+        return Err(Error::InvalidRoles);
+    }
+    let mut has_signer = false;
+    for i in 0..n {
+        let role = roles.get_unchecked(i);
+        let target = targets.get_unchecked(i);
+        match (role, target) {
+            (Role::Witness, Some(t)) => {
+                if t == i || t >= n || roles.get_unchecked(t) != Role::Signer {
+                    return Err(Error::InvalidRoles);
+                }
+            }
+            (Role::Witness, None) => return Err(Error::InvalidRoles),
+            (_, Some(_)) => return Err(Error::InvalidRoles),
+            (Role::Signer, None) => has_signer = true,
+            (Role::Approver, None) => {}
+        }
+    }
+    if !has_signer {
+        return Err(Error::InvalidRoles);
+    }
+    Ok(())
+}
+
 fn load_doc(env: &Env, key: &DataKey) -> Result<Document, Error> {
-    env.storage()
-        .persistent()
-        .get(key)
-        .ok_or(Error::NotFound)
+    env.storage().persistent().get(key).ok_or(Error::NotFound)
 }
 
 fn save<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataKey, value: &V) {

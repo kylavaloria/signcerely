@@ -43,6 +43,42 @@ fn h(env: &Env, n: u8) -> BytesN<32> {
     BytesN::from_array(env, &[n; 32])
 }
 
+/// `n` slots that are all Signers, with no witness bindings.
+fn all_signers(env: &Env, n: usize) -> (Vec<Role>, Vec<Option<u32>>) {
+    let mut roles = Vec::new(env);
+    let mut targets = Vec::new(env);
+    for _ in 0..n {
+        roles.push_back(Role::Signer);
+        targets.push_back(None);
+    }
+    (roles, targets)
+}
+
+/// Build roles from a short spec: "A" is an Approver, "S" a Signer and
+/// "W<slot>" a Witness bound to that slot, e.g. ["A", "S", "W1"].
+fn roles_of(env: &Env, spec: &[&str]) -> (Vec<Role>, Vec<Option<u32>>) {
+    let mut roles = Vec::new(env);
+    let mut targets = Vec::new(env);
+    for item in spec {
+        match &item[..1] {
+            "A" => {
+                roles.push_back(Role::Approver);
+                targets.push_back(None);
+            }
+            "S" => {
+                roles.push_back(Role::Signer);
+                targets.push_back(None);
+            }
+            "W" => {
+                roles.push_back(Role::Witness);
+                targets.push_back(Some(item[1..].parse::<u32>().unwrap()));
+            }
+            _ => panic!("bad role spec"),
+        }
+    }
+    (roles, targets)
+}
+
 impl Setup<'_> {
     fn invites(&self, n: usize) -> Vec<BytesN<32>> {
         let mut v = Vec::new(&self.env);
@@ -53,13 +89,45 @@ impl Setup<'_> {
     }
 
     fn create(&self, n: usize, in_order: bool) {
+        let (roles, targets) = all_signers(&self.env, n);
         self.client.create(
             &self.sender,
             &h(&self.env, DOC),
             &h(&self.env, ORIGINAL),
             &self.invites(n),
+            &roles,
+            &targets,
             &in_order,
         );
+    }
+
+    /// Create with roles from a `roles_of` spec; one slot per entry.
+    fn try_create_roles(&self, spec: &[&str], in_order: bool) -> Result<(), Error> {
+        let (roles, targets) = roles_of(&self.env, spec);
+        self.try_create_with(&roles, &targets, spec.len(), in_order)
+    }
+
+    /// Create with explicit roles and bindings, and `n` invite keys.
+    fn try_create_with(
+        &self,
+        roles: &Vec<Role>,
+        targets: &Vec<Option<u32>>,
+        n: usize,
+        in_order: bool,
+    ) -> Result<(), Error> {
+        match self.client.try_create(
+            &self.sender,
+            &h(&self.env, DOC),
+            &h(&self.env, ORIGINAL),
+            &self.invites(n),
+            roles,
+            targets,
+            &in_order,
+        ) {
+            Ok(_) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(_)) => panic!("host error"),
+        }
     }
 
     /// What the invitee's browser does: sign the contract's message with the
@@ -83,11 +151,14 @@ impl Setup<'_> {
 
     /// Create another document with its own id and original fingerprint.
     fn create_doc(&self, doc: u8, original: u8, n: usize, in_order: bool) {
+        let (roles, targets) = all_signers(&self.env, n);
         self.client.create(
             &self.sender,
             &h(&self.env, doc),
             &h(&self.env, original),
             &self.invites(n),
+            &roles,
+            &targets,
             &in_order,
         );
     }
@@ -207,27 +278,31 @@ fn create_without_wallet_approval_fails() {
     keys.push_back(h(&env, 1));
     keys.push_back(h(&env, 2));
     // No mock_all_auths: the sender never approved.
-    client.create(&sender, &h(&env, DOC), &h(&env, ORIGINAL), &keys, &true);
+    let (roles, targets) = all_signers(&env, 2);
+    client.create(
+        &sender,
+        &h(&env, DOC),
+        &h(&env, ORIGINAL),
+        &keys,
+        &roles,
+        &targets,
+        &true,
+    );
 }
 
 #[test]
 fn signer_count_must_be_within_limits() {
     let s = setup();
-    let e = &s.env;
+    let (r1, t1) = all_signers(&s.env, 1);
     assert_eq!(
-        s.client
-            .try_create(&s.sender, &h(e, DOC), &h(e, ORIGINAL), &s.invites(1), &true),
-        Err(Ok(Error::InvalidSignerCount))
+        s.try_create_with(&r1, &t1, 1, true),
+        Err(Error::InvalidSignerCount)
     );
+    let over = MAX_SIGNERS as usize + 1;
+    let (r2, t2) = all_signers(&s.env, over);
     assert_eq!(
-        s.client.try_create(
-            &s.sender,
-            &h(e, DOC),
-            &h(e, ORIGINAL),
-            &s.invites(MAX_SIGNERS as usize + 1),
-            &true
-        ),
-        Err(Ok(Error::InvalidSignerCount))
+        s.try_create_with(&r2, &t2, over, true),
+        Err(Error::InvalidSignerCount)
     );
     s.create(MAX_SIGNERS as usize, true);
 }
@@ -236,22 +311,44 @@ fn signer_count_must_be_within_limits() {
 fn duplicate_invites_ids_and_hashes_are_rejected() {
     let s = setup();
     let e = &s.env;
+    let (roles, targets) = all_signers(e, 2);
     let mut dup = s.invites(2);
     dup.set(1, dup.get(0).unwrap());
     assert_eq!(
-        s.client
-            .try_create(&s.sender, &h(e, DOC), &h(e, ORIGINAL), &dup, &true),
+        s.client.try_create(
+            &s.sender,
+            &h(e, DOC),
+            &h(e, ORIGINAL),
+            &dup,
+            &roles,
+            &targets,
+            &true
+        ),
         Err(Ok(Error::DuplicateInvite))
     );
     s.create(2, true);
     assert_eq!(
-        s.client
-            .try_create(&s.sender, &h(e, DOC), &h(e, 11), &s.invites(2), &true),
+        s.client.try_create(
+            &s.sender,
+            &h(e, DOC),
+            &h(e, 11),
+            &s.invites(2),
+            &roles,
+            &targets,
+            &true
+        ),
         Err(Ok(Error::AlreadyExists))
     );
     assert_eq!(
-        s.client
-            .try_create(&s.sender, &h(e, 2), &h(e, ORIGINAL), &s.invites(2), &true),
+        s.client.try_create(
+            &s.sender,
+            &h(e, 2),
+            &h(e, ORIGINAL),
+            &s.invites(2),
+            &roles,
+            &targets,
+            &true
+        ),
         Err(Ok(Error::HashInUse))
     );
 }
@@ -705,4 +802,108 @@ fn decline_and_cancel_each_emit_their_event() {
     s.create(2, false);
     s.client.cancel(&s.sender, &h(&s.env, DOC));
     assert_eq!(event_names(&s.env), ["cancelled"]);
+}
+
+// ---- Roles ----
+
+#[test]
+fn create_stores_roles_and_witness_bindings() {
+    let s = setup();
+    s.try_create_roles(&["A", "S", "W1", "W1"], true).unwrap();
+    let doc = s.client.get_document(&h(&s.env, DOC));
+    let (roles, targets) = roles_of(&s.env, &["A", "S", "W1", "W1"]);
+    assert_eq!(doc.roles, roles);
+    assert_eq!(doc.witness_targets, targets);
+    assert_eq!(doc.approved_count, 0);
+    assert_eq!(doc.signed_count, 0);
+}
+
+#[test]
+fn roles_and_targets_must_match_the_invite_count() {
+    let s = setup();
+    let (roles3, targets3) = all_signers(&s.env, 3);
+    let (roles2, targets2) = all_signers(&s.env, 2);
+    assert_eq!(
+        s.try_create_with(&roles3, &targets2, 2, true),
+        Err(Error::InvalidRoles)
+    );
+    assert_eq!(
+        s.try_create_with(&roles2, &targets3, 2, true),
+        Err(Error::InvalidRoles)
+    );
+    assert_eq!(
+        s.try_create_with(&roles2, &targets2, 3, true),
+        Err(Error::InvalidRoles)
+    );
+    s.try_create_with(&roles2, &targets2, 2, true).unwrap();
+}
+
+#[test]
+fn a_document_needs_at_least_one_signer() {
+    let s = setup();
+    assert_eq!(
+        s.try_create_roles(&["A", "A"], true),
+        Err(Error::InvalidRoles)
+    );
+}
+
+#[test]
+fn a_witness_must_be_bound_to_a_signer() {
+    let s = setup();
+    // Bound to an Approver.
+    assert_eq!(
+        s.try_create_roles(&["A", "S", "W0"], true),
+        Err(Error::InvalidRoles)
+    );
+    // Bound to another Witness.
+    assert_eq!(
+        s.try_create_roles(&["S", "W0", "W1"], true),
+        Err(Error::InvalidRoles)
+    );
+    // Bound to itself.
+    assert_eq!(
+        s.try_create_roles(&["S", "W1"], true),
+        Err(Error::InvalidRoles)
+    );
+    // Bound to a slot that does not exist.
+    assert_eq!(
+        s.try_create_roles(&["S", "W5"], true),
+        Err(Error::InvalidRoles)
+    );
+}
+
+#[test]
+fn a_witness_needs_a_target_and_others_must_not_have_one() {
+    let s = setup();
+    // A Witness with no target.
+    let (mut roles, mut targets) = roles_of(&s.env, &["S", "W0"]);
+    targets.set(1, None);
+    assert_eq!(
+        s.try_create_with(&roles, &targets, 2, true),
+        Err(Error::InvalidRoles)
+    );
+    // A Signer with a target.
+    targets.set(0, Some(1));
+    targets.set(1, Some(0));
+    assert_eq!(
+        s.try_create_with(&roles, &targets, 2, true),
+        Err(Error::InvalidRoles)
+    );
+    // An Approver with a target.
+    roles.set(0, Role::Approver);
+    targets.set(0, Some(1));
+    targets.set(1, None);
+    roles.set(1, Role::Signer);
+    assert_eq!(
+        s.try_create_with(&roles, &targets, 2, true),
+        Err(Error::InvalidRoles)
+    );
+}
+
+#[test]
+fn a_witness_can_be_bound_to_a_later_signer() {
+    let s = setup();
+    s.try_create_roles(&["W1", "S"], true).unwrap();
+    let doc = s.client.get_document(&h(&s.env, DOC));
+    assert_eq!(doc.witness_targets.get(0), Some(Some(1)));
 }
