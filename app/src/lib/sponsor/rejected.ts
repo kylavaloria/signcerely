@@ -7,6 +7,7 @@ export type RejectReason =
   | "expired" // no expiry, already expired, or valid for too long
   | "fee-too-high"
   | "not-invited" // the invite proof doesn't match this spot
+  | "changed" // not the account creation that was prepared
   | "would-fail"; // the contract or the network would refuse it
 
 /** The sponsor won't pay for this transaction. The message is safe to show to a person. */
