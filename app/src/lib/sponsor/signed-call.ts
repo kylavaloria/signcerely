@@ -14,6 +14,9 @@ import type { SponsorSettings } from "./settings.ts";
 const FUNCTIONS = { approve: 4, sign: 6, decline: 4 } as const;
 export type SponsoredFunction = keyof typeof FUNCTIONS;
 
+/** Longest time a transaction may stay valid, in seconds. The app itself uses 5 to 30 minutes. */
+const MAX_VALID_FOR = 60 * 60;
+
 /** A signed transaction that passed every check that needs no network. */
 export type SignedCall = {
   tx: Transaction;
@@ -71,6 +74,14 @@ function readArgs(fn: SponsoredFunction, args: readonly xdr.ScVal[]) {
   };
 }
 
+function checkExpiry(tx: Transaction, now: Date): void {
+  const expires = Number(tx.timeBounds?.maxTime ?? 0);
+  const left = expires - now.getTime() / 1000;
+  if (!expires || left <= 0 || left > MAX_VALID_FOR) {
+    throw new SponsorRejected("expired", "This transaction has expired or has no valid expiry. Please try again.");
+  }
+}
+
 /** The only permission allowed is the wallet's own, for this exact call and nothing under it. */
 function checkPermission(op: Operation.InvokeHostFunction, call: xdr.InvokeContractArgs): void {
   const [entry] = op.auth ?? [];
@@ -101,13 +112,14 @@ function checkSignature(tx: Transaction): void {
 }
 
 /** Check a wallet-signed transaction without using the network. */
-export function readSignedCall(settings: SponsorSettings, signedXdr: string): SignedCall {
+export function readSignedCall(settings: SponsorSettings, signedXdr: string, now = new Date()): SignedCall {
   const tx = parse(settings, signedXdr);
   const { op, call, fn } = contractCall(settings, tx);
   const args = readArgs(fn, call.args);
   if (args.wallet !== tx.source) {
     throw new SponsorRejected("wrong-wallet", "This transaction comes from a different wallet.");
   }
+  checkExpiry(tx, now);
   checkPermission(op, call);
   checkSignature(tx);
   return { tx, fn, ...args };

@@ -84,4 +84,10 @@ describe("sponsor: the signed call", () => {
       expect(reason(() => read("sign", { auth }))).toBe("extra-permission");
     }
   });
+  it("rejects a transaction with no expiry, a past one or one too far away", () => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const maxTime of [0, now - 1, now + 2 * 60 * 60]) {
+      expect(reason(() => read("sign", { maxTime }))).toBe("expired");
+    }
+  });
 });
