@@ -131,6 +131,9 @@ export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function Adop
       setUploaded(c);
       setPreview(c.toDataURL("image/png"));
     } catch (e) {
+      // Don't leave an earlier image selected as if it were this one.
+      setUploaded(null);
+      setPreview(null);
       setError(e instanceof Error ? e.message : String(e));
     }
   }
