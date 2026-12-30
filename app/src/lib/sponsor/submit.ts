@@ -10,6 +10,18 @@ export type SubmitResult =
   | { status: "unknown"; hash: string };
 
 type Server = Pick<rpc.Server, "sendTransaction" | "pollTransaction">;
+type Settled = Extract<SubmitResult, { status: "confirmed" | "failed" }>;
+
+function settled(hash: string, found: rpc.Api.GetTransactionResponse): Settled | null {
+  if (found.status === rpc.Api.GetTransactionStatus.SUCCESS) return { status: "confirmed", hash, fee: found.resultXdr.feeCharged };
+  if (found.status === rpc.Api.GetTransactionStatus.FAILED) return { status: "failed", hash, fee: found.resultXdr.feeCharged };
+  return null;
+}
+
+/** The result of a transaction sent earlier, or null when the network doesn't know it. */
+export async function findResult(server: Pick<rpc.Server, "getTransaction">, hash: string): Promise<Settled | null> {
+  return settled(hash, await server.getTransaction(hash));
+}
 
 /** The network's own code, such as "txBadSeq", also when it is about the transaction inside a fee bump. */
 function errorCode(result: xdr.TransactionResult | undefined): string {
@@ -28,10 +40,8 @@ export async function submit(server: Server, tx: Transaction | FeeBumpTransactio
     if (sent.status === "ERROR") return { status: "not-sent", hash, code: errorCode(sent.errorResult) };
     if (sent.status === "TRY_AGAIN_LATER") return { status: "not-sent", hash, code: "busy" };
     const final = await server.pollTransaction(hash, { attempts: 40, sleepStrategy: () => 1000 });
-    if (final.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      return { status: "confirmed", hash, fee: final.resultXdr.feeCharged };
-    }
-    if (final.status === rpc.Api.GetTransactionStatus.FAILED) return { status: "failed", hash, fee: final.resultXdr.feeCharged };
+    const result = settled(hash, final);
+    if (result) return result;
   } catch {
     // The connection dropped, maybe after the network accepted it.
   }

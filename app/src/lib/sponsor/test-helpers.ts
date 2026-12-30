@@ -100,6 +100,7 @@ export const chain: SponsorChain = {
   account: async (address) => (address === person.publicKey() ? null : { sequence: "7", spendable: 5_000_000_000n }),
   simulate: async () => simulation(),
   submit: async (tx) => ({ status: "confirmed", hash: txHash(tx), fee: 300n }),
+  find: async () => null,
 };
 
 /** A simulation that succeeds and needs only the contract itself, unless told otherwise. */

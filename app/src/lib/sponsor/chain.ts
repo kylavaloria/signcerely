@@ -2,7 +2,7 @@ import type { FeeBumpTransaction, Transaction, rpc } from "@stellar/stellar-sdk"
 import { getChainDocument, inviteMessage, server } from "../stellar/contract.ts";
 import { spendable } from "./balance.ts";
 import type { SponsorSettings } from "./settings.ts";
-import { submit, type SubmitResult } from "./submit.ts";
+import { findResult, submit, type SubmitResult } from "./submit.ts";
 
 export type SponsorDocument = {
   /** Public invite key per slot. */
@@ -24,6 +24,8 @@ export type SponsorChain = {
   simulate(tx: Transaction): Promise<rpc.Api.SimulateTransactionResponse>;
   /** Send a transaction and wait for the result. */
   submit(tx: Transaction | FeeBumpTransaction): Promise<SubmitResult>;
+  /** The result of a transaction sent earlier, or null when the network doesn't know it. */
+  find(hash: string): Promise<SubmitResult | null>;
 };
 
 const NOT_FOUND = /Error\(Contract, #2\)/;
@@ -51,5 +53,6 @@ export function sponsorChain(settings: SponsorSettings): SponsorChain {
     },
     simulate: (tx) => server(settings).simulateTransaction(tx),
     submit: (tx) => submit(server(settings), tx),
+    find: (hash) => findResult(server(settings), hash),
   };
 }
