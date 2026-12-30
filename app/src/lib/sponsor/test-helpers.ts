@@ -8,7 +8,9 @@ import {
   SorobanDataBuilder,
   TransactionBuilder,
   xdr,
+  type rpc,
 } from "@stellar/stellar-sdk";
+import type { SponsorChain } from "./chain";
 import { ROLE_CONTRACT_ID, sponsorSettings, type SponsorSettings } from "./settings";
 
 /** Made-up wallets, documents and transactions for the sponsor tests. */
@@ -87,4 +89,19 @@ export function signedCall(fn: string, o: CallOptions = {}) {
   const built = tx.setSorobanData(data.build()).build();
   for (const key of o.signers ?? [source]) built.sign(key);
   return built;
+}
+
+/** A made-up contract with one document. `person` is invited to `SLOT`. */
+export const chain: SponsorChain = {
+  inviteKeys: async (docId) => (docId === DOC_ID ? [Keypair.random().rawPublicKey(), invite.rawPublicKey()] : null),
+  inviteMessage: async (docId, slot, wallet) => inviteMessage(docId, slot, wallet),
+  simulate: async () => simulation(),
+};
+
+/** A simulation that succeeds and needs only the contract itself, unless told otherwise. */
+export function simulation(
+  o: { readOnly?: xdr.LedgerKey[]; readWrite?: xdr.LedgerKey[] } = {},
+): rpc.Api.SimulateTransactionSuccessResponse {
+  const transactionData = new SorobanDataBuilder().setReadOnly(o.readOnly ?? [contractKey()]).setReadWrite(o.readWrite ?? []);
+  return { _parsed: true, id: "1", latestLedger: 1, events: [], minResourceFee: "50000", transactionData };
 }
