@@ -93,7 +93,8 @@ export function signedCall(fn: string, o: CallOptions = {}) {
 
 /** A made-up contract with one document. `person` is invited to `SLOT`. */
 export const chain: SponsorChain = {
-  inviteKeys: async (docId) => (docId === DOC_ID ? [Keypair.random().rawPublicKey(), invite.rawPublicKey()] : null),
+  document: async (docId) =>
+    docId === DOC_ID ? { inviteKeys: [Keypair.random().rawPublicKey(), invite.rawPublicKey()], pending: true } : null,
   inviteMessage: async (docId, slot, wallet) => inviteMessage(docId, slot, wallet),
   simulate: async () => simulation(),
 };

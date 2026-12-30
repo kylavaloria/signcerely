@@ -21,7 +21,7 @@ describe("sponsoring a signed call", () => {
     await expect(sponsor("sign", { source: stranger, args })).rejects.toMatchObject({ reason: "not-invited" });
   });
   it("doesn't use the network for a call it can already refuse", async () => {
-    const offline = { inviteKeys: fail, inviteMessage: fail, simulate: fail };
+    const offline = { document: fail, inviteMessage: fail, simulate: fail };
     const cancel = signedCall("cancel").toXDR();
     await expect(sponsorCall(settings, offline, cancel)).rejects.toMatchObject({ reason: "not-allowed" });
   });

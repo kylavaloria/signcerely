@@ -31,4 +31,8 @@ describe("sponsor: the invite proof", () => {
   it("rejects a document that isn't on the contract", async () => {
     await expect(checkInvite(chain, claim({ docId: "ff".repeat(32) }))).rejects.toMatchObject(refused);
   });
+  it("rejects a document that is completed, declined or cancelled", async () => {
+    const closed = { ...chain, document: async () => ({ ...(await chain.document(DOC_ID))!, pending: false }) };
+    await expect(checkInvite(closed, claim())).rejects.toMatchObject({ reason: "would-fail" });
+  });
 });
