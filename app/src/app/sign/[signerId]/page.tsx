@@ -2,8 +2,11 @@ import { Chip, PageDecor, PixelArt } from "@/components/Decor";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { DocumentActivity } from "@/components/DocumentActivity";
 import { SiteHeader } from "@/components/SiteHeader";
+import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { AlertIcon, CheckIcon, SignatureIcon } from "@/components/icons";
+import { activityFor } from "@/lib/activity";
 import { DOCS_BUCKET } from "@/lib/documents";
 import { formatSignedDate } from "@/lib/final-pdf";
 import { getAccess, recordView } from "@/lib/invite-access";
@@ -102,8 +105,9 @@ export default async function SignPage({ params }: { params: Promise<{ signerId:
   }
 
   const completed = a.doc.status === "completed";
+  const declined = a.doc.status === "declined";
   // Everything below depends only on the document, so it's fetched together in one round trip.
-  const [, { data: signers }, { data: fields }, pdfUrl, saved] = await Promise.all([
+  const [, { data: signers }, { data: fields }, pdfUrl, saved, events] = await Promise.all([
     recordView(a),
     db()
       .from("document_signers")
@@ -113,6 +117,9 @@ export default async function SignPage({ params }: { params: Promise<{ signerId:
     db().from("signature_fields").select("id, signer_id, page, x, y, width, height").eq("document_id", a.doc.id),
     signedUrl(DOCS_BUCKET, completed && a.doc.final_file_path ? a.doc.final_file_path : a.doc.file_path),
     profile?.signature_path ? signedUrl("signatures", profile.signature_path) : Promise.resolve(null),
+    declined
+      ? db().from("document_events").select("kind, created_at, tx_hash, signer_id, detail").eq("document_id", a.doc.id).order("created_at")
+      : Promise.resolve({ data: [] }),
   ]);
   const wallets = (signers ?? []).map((s) => s.wallet_address).filter(Boolean) as string[];
   const [{ data: names }, images] = await Promise.all([
@@ -154,7 +161,7 @@ export default async function SignPage({ params }: { params: Promise<{ signerId:
     <div style={{ minHeight: "100vh" }}>
       <InviteKeyCatcher signerId={signerId} locked={false} />
       {header}
-      {!completed && !iSigned && banner}
+      {a.doc.status === "pending" && !iSigned && banner}
       <PageDecor content={1320} left="pen" right="check" />
       <main style={{ maxWidth: 1320, margin: "0 auto", padding: "24px 24px 64px", display: "flex", flexDirection: "column", gap: 20 }}>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, alignItems: "flex-end" }}>
@@ -194,7 +201,7 @@ export default async function SignPage({ params }: { params: Promise<{ signerId:
             </span>
           </p>
         )}
-        {a.doc.status === "declined" && (
+        {declined && (
           <p className="note note-red" role="status">
             <AlertIcon />
             <span>
@@ -226,6 +233,17 @@ export default async function SignPage({ params }: { params: Promise<{ signerId:
           canDecline={a.canSign && a.invited && a.doc.status === "pending" && !iSigned}
           senderName={sender?.full_name ?? "The sender"}
         />
+
+        {declined && (
+          <>
+            <DocumentActivity
+              events={a.isSender ? (events.data ?? []) : activityFor(events.data ?? [], signerId)}
+              signers={signers ?? []}
+              cancelledBy={senderName}
+            />
+            <TechnicalDetails originalHash={a.doc.original_hash} chainDocId={a.doc.chain_doc_id} />
+          </>
+        )}
       </main>
     </div>
   );
