@@ -1,6 +1,8 @@
-import type { Transaction, rpc } from "@stellar/stellar-sdk";
+import type { FeeBumpTransaction, Transaction, rpc } from "@stellar/stellar-sdk";
 import { getChainDocument, inviteMessage, server } from "../stellar/contract.ts";
+import { spendable } from "./balance.ts";
 import type { SponsorSettings } from "./settings.ts";
+import { submit, type SubmitResult } from "./submit.ts";
 
 export type SponsorDocument = {
   /** Public invite key per slot. */
@@ -9,13 +11,19 @@ export type SponsorDocument = {
   pending: boolean;
 };
 
-/** What the sponsor reads from the network. Tests pass their own. */
+export type SponsorAccount = { sequence: string; spendable: bigint };
+
+/** What the sponsor needs from the network. Tests pass their own. */
 export type SponsorChain = {
   /** Null when the document isn't on the contract. */
   document(docId: string): Promise<SponsorDocument | null>;
   /** The exact bytes this slot's invite proof must sign for this wallet. */
   inviteMessage(docId: string, slot: number, wallet: string): Promise<Uint8Array>;
+  /** Null when the account isn't on the network. `spendable` is in stroops. */
+  account(address: string): Promise<SponsorAccount | null>;
   simulate(tx: Transaction): Promise<rpc.Api.SimulateTransactionResponse>;
+  /** Send a transaction and wait for the result. */
+  submit(tx: Transaction | FeeBumpTransaction): Promise<SubmitResult>;
 };
 
 const NOT_FOUND = /Error\(Contract, #2\)/;
@@ -32,6 +40,16 @@ export function sponsorChain(settings: SponsorSettings): SponsorChain {
       }
     },
     inviteMessage: (docId, slot, wallet) => inviteMessage(settings, docId, slot, wallet),
+    async account(address) {
+      try {
+        const entry = await server(settings).getAccountEntry(address);
+        return { sequence: entry.seqNum.toString(), spendable: spendable(entry) };
+      } catch (e) {
+        if (e instanceof Error && /not found/i.test(e.message)) return null;
+        throw e;
+      }
+    },
     simulate: (tx) => server(settings).simulateTransaction(tx),
+    submit: (tx) => submit(server(settings), tx),
   };
 }
