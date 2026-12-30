@@ -10,8 +10,8 @@ export function setEnvValue(text: string, name: string, value: string): string {
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
   const line = `${name}=${value}`;
   const existing = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=.*$`, "m");
-  // "." also matches a carriage return, so put it back when the file uses them.
-  if (existing.test(text)) return text.replace(existing, (old) => line + (old.endsWith("\r") ? "\r" : ""));
+  // "." stops before \r and \n, so Windows line endings stay.
+  if (existing.test(text)) return text.replace(existing, () => line);
   const gap = text === "" || text.endsWith("\n") ? "" : newline;
   return `${text}${gap}${line}${newline}`;
 }
