@@ -9,6 +9,8 @@
     "build": "next build",
     "start": "next start",
     "sample-lease": "node scripts/sample-lease.mjs",
+    "sponsor:setup": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/setup-sponsor.mjs",
+    "sponsored-lease": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/sponsored-lease.mjs",
     "lint": "eslint",
     "test": "vitest run",
     "test:e2e": "playwright test",

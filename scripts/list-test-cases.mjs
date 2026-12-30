@@ -26,11 +26,11 @@ const areaName = (s) => (/^[A-Za-z_$][\w$]*$/.test(s) && /[a-z][A-Z]/.test(s) ? 
 const cell = (s) => s.replace(/\|/g, "\\|");
 
 // describe/it/test names in a TypeScript test file, in order.
-function jsCases(file) {
+function jsCases(file, defaultArea = "") {
   const src = readFileSync(file, "utf8");
   const re = /\b(describe|it|test)(?:\.(?:each\([^)]*\)|skipIf\([^)]*\)|only|skip))?\(\s*(["'`])((?:\\.|(?!\2)[\s\S])*?)\2/g;
   const cases = [];
-  let area = "";
+  let area = defaultArea;
   for (const m of src.matchAll(re)) {
     const name = m[3].replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
     if (m[1] === "describe") area = name;
@@ -46,10 +46,13 @@ function rustCases(file) {
 }
 
 const unitFiles = walk(join(root, "app/src"), (p) => p.endsWith(".test.ts") && !p.endsWith(".integration.test.ts"));
+// Shared by the in-memory and the database tests of the sponsor's limits.
+const ledgerCases = join(root, "app/src/lib/sponsor/ledger-cases.ts");
+const ledgerFiles = [ledgerCases, join(root, "app/src/lib/sponsor/ledger.integration.test.ts")];
 const suites = [
   {
     id: "UNIT", title: "Unit tests", tool: "Vitest", run: "cd app && npm test",
-    cases: unitFiles.flatMap((f) => jsCases(f).map((c) => ({ ...c, file: f }))),
+    cases: [...unitFiles, ledgerCases].sort().flatMap((f) => jsCases(f, "sponsor limits, counted in memory").map((c) => ({ ...c, file: f }))),
   },
   {
     id: "CON", title: "Contract tests (baseline)", tool: "Rust", run: "cargo test -p signcerely",
@@ -66,6 +69,10 @@ const suites = [
   {
     id: "TNET", title: "Testnet integration", tool: "Vitest, Stellar testnet", run: "cd app && INTEGRATION=1 npx vitest run src/lib/stellar/testnet.integration.test.ts",
     cases: jsCases(join(root, "app/src/lib/stellar/testnet.integration.test.ts")).map((c) => ({ ...c, file: join(root, "app/src/lib/stellar/testnet.integration.test.ts") })),
+  },
+  {
+    id: "DB", title: "Database tests", tool: "Vitest, local Supabase", run: "cd app && SPONSOR_DB=1 npx vitest run src/lib/sponsor/ledger.integration.test.ts",
+    cases: ledgerFiles.flatMap((f) => jsCases(f, "sponsor limits, counted in the database").map((c) => ({ ...c, file: f }))),
   },
 ];
 
