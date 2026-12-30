@@ -21,7 +21,7 @@ const day = (time: Date) => Math.floor((time.getTime() + 8 * 60 * 60 * 1000) / 8
 
 /** Keeps count in memory, for scripts and tests. The app keeps it in the database. */
 export function memoryLedger(now = () => new Date()): SponsorLedger {
-  const uses = new Map<string, { docId: string; day: number }>();
+  const uses = new Map<string, { docId: string; day: number; sent?: boolean }>();
   return {
     async reserve(use, limits) {
       if (uses.has(use.txHash)) return "already";
@@ -32,9 +32,12 @@ export function memoryLedger(now = () => new Date()): SponsorLedger {
       uses.set(use.txHash, { docId: use.docId, day: today });
       return "reserved";
     },
-    async record() {},
+    async record(txHash) {
+      const use = uses.get(txHash);
+      if (use) use.sent = true;
+    },
     async release(txHash) {
-      uses.delete(txHash);
+      if (!uses.get(txHash)?.sent) uses.delete(txHash);
     },
   };
 }
