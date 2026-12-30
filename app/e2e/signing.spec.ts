@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { linkIn, mailsTo, makePdf, newUser, openInviteAndSignIn, runId, sendDocument, signDocument, signIn, waitForMail } from "./helpers";
+import { drawSignature, linkIn, mailsTo, makePdf, newUser, openInviteAndSignIn, runId, sendDocument, signDocument, signIn, waitForMail, type User } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -171,4 +171,49 @@ test("a file that was never signed doesn't verify", async ({ browser }) => {
     .locator("#v-file")
     .setInputFiles({ name: "unsigned.pdf", mimeType: "application/pdf", buffer: await makePdf(`Never signed ${runId}`) });
   await expect(visitor.page.getByText("This file doesn’t match any signed document")).toBeVisible({ timeout: 60_000 });
+});
+
+test("a new signature is used on the next document instead of the saved one", async ({ browser }) => {
+  const alice = await newUser(browser, "Alice Again");
+  const bob = await newUser(browser, "Bob Resigner");
+  const carol = await newUser(browser, "Carol Later");
+  const send = (title: string) => sendDocument(alice, { title, signers: [bob, carol], inOrder: false });
+  const inviteFor = async (u: User, title: string) =>
+    linkIn(await waitForMail(u.email, new RegExp(`invited you to sign ${title}`)), "/sign/");
+  // The signature image as this person sees it on the page.
+  const signatureSeenBy = async (u: User, name: string) => {
+    const url = await u.page.getByRole("img", { name }).first().getAttribute("src");
+    return u.page.evaluate(async (src) => [...new Uint8Array(await (await fetch(src!)).arrayBuffer())].join(), url);
+  };
+
+  // Bob signs the first document and saves that signature.
+  await signIn(alice);
+  await send(`First ${runId}`);
+  await openInviteAndSignIn(bob, await inviteFor(bob, `First ${runId}`));
+  await signDocument(bob);
+  await expect(bob.page.getByText("You signed this document.")).toBeVisible({ timeout: 120_000 });
+  const first = await signatureSeenBy(bob, "Your signature");
+
+  // On the second one the saved signature is offered, but the new drawing is what gets used.
+  await send(`Second ${runId}`);
+  await bob.page.goto(await inviteFor(bob, `Second ${runId}`));
+  await bob.page.getByRole("button", { name: "Add your signature" }).click();
+  await expect(bob.page.getByRole("tab", { name: "Saved" })).toHaveAttribute("aria-selected", "true");
+  await bob.page.getByRole("button", { name: "Cancel" }).click();
+  await drawSignature(bob, 3);
+  const second = await signatureSeenBy(bob, "Your signature");
+  expect(second).not.toBe(first);
+  await bob.page.getByRole("button", { name: /Sign with Varial/ }).click();
+  await expect(bob.page.getByText("You signed this document.")).toBeVisible({ timeout: 120_000 });
+
+  // Carol sees the new one on that document.
+  await openInviteAndSignIn(carol, await inviteFor(carol, `Second ${runId}`));
+  expect(await signatureSeenBy(carol, "Bob Resigner's signature")).toBe(second);
+
+  // The third one offers the new signature, not the first.
+  await send(`Third ${runId}`);
+  await bob.page.goto(await inviteFor(bob, `Third ${runId}`));
+  await bob.page.getByRole("button", { name: "Sign here" }).first().click();
+  await bob.page.getByRole("button", { name: "Use this signature" }).click();
+  expect(await signatureSeenBy(bob, "Your signature")).toBe(second);
 });

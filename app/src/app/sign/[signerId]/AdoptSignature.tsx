@@ -25,12 +25,19 @@ const tabStyle = (on: boolean): React.CSSProperties => ({
   boxShadow: on ? "0 1px 3px rgba(15,27,61,.12)" : "none",
 });
 
-/** "Add your signature" popup with Draw and Upload tabs. Open with ref.current.showModal(). */
+type Tab = "saved" | "draw" | "upload";
+const TAB_LABEL: Record<Tab, string> = { saved: "Saved", draw: "Draw", upload: "Upload" };
+
+/**
+ * "Add your signature" popup. The open tab (Saved, Draw or Upload) is the
+ * signature that gets used, and the preview always shows that one.
+ * Open with ref.current.showModal().
+ */
 export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function AdoptSignature(
   { signerName, today, savedSignatureUrl, onAdopt },
   ref,
 ) {
-  const [tab, setTab] = useState<"draw" | "upload">("draw");
+  const [tab, setTab] = useState<Tab>(savedSignatureUrl ? "saved" : "draw");
   const [drawn, setDrawn] = useState(false);
   const [uploaded, setUploaded] = useState<HTMLCanvasElement | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -70,9 +77,10 @@ export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function Adop
   }, [tab]);
 
   const refreshPreview = useCallback(() => {
+    if (tab === "saved") return setPreview(savedSignatureUrl);
     const src = tab === "draw" ? (pad.current ? trimCanvas(pad.current) : null) : uploaded;
     setPreview(src ? src.toDataURL("image/png") : null);
-  }, [tab, uploaded]);
+  }, [tab, uploaded, savedSignatureUrl]);
 
   useEffect(() => {
     // Keep the "how it will look" preview in sync with the active tab.
@@ -131,11 +139,14 @@ export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function Adop
       setUploaded(c);
       setPreview(c.toDataURL("image/png"));
     } catch (e) {
+      // Don't leave an earlier image selected as if it were this one.
+      setUploaded(null);
+      setPreview(null);
       setError(e instanceof Error ? e.message : String(e));
     }
   }
 
-  async function useSaved() {
+  async function adoptSaved() {
     if (!savedSignatureUrl) return;
     setError(null);
     try {
@@ -153,13 +164,20 @@ export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function Adop
   }
 
   function adopt() {
+    if (tab === "saved") return void adoptSaved();
     const src = tab === "draw" ? (pad.current ? trimCanvas(pad.current) : null) : uploaded;
     if (!src) return setError(tab === "draw" ? "Draw your signature first." : "Choose an image first.");
     onAdopt({ pngBase64: canvasToBase64Png(src), dataUrl: src.toDataURL("image/png"), kind: tab === "draw" ? "drawn" : "uploaded", saveToProfile: save });
     close();
   }
 
-  const ready = tab === "draw" ? drawn : Boolean(uploaded);
+  const ready = tab === "saved" ? Boolean(savedSignatureUrl) : tab === "draw" ? drawn : Boolean(uploaded);
+  const tabs: Tab[] = savedSignatureUrl ? ["saved", "draw", "upload"] : ["draw", "upload"];
+
+  function choose(t: Tab) {
+    setError(null);
+    setTab(t);
+  }
 
   return (
     <dialog ref={ref} className="modal" aria-labelledby="ad-t" style={{ width: "min(680px, calc(100vw - 24px))" }}>
@@ -178,21 +196,19 @@ export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function Adop
       </div>
 
       <div style={{ padding: "0 28px 20px", display: "flex", flexDirection: "column", gap: 16 }}>
-        {savedSignatureUrl && (
-          <button type="button" className="btn btn-secondary btn-block" onClick={useSaved}>
-            Use my saved signature
-          </button>
-        )}
         <div role="tablist" aria-label="How to add your signature" style={{ display: "flex", gap: 4, padding: 4, background: "var(--line-2)", borderRadius: 12 }}>
-          <button type="button" role="tab" aria-selected={tab === "draw"} style={tabStyle(tab === "draw")} onClick={() => setTab("draw")}>
-            Draw
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "upload"} style={tabStyle(tab === "upload")} onClick={() => setTab("upload")}>
-            Upload
-          </button>
+          {tabs.map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} style={tabStyle(tab === t)} onClick={() => choose(t)}>
+              {TAB_LABEL[t]}
+            </button>
+          ))}
         </div>
 
-        {tab === "draw" ? (
+        {tab === "saved" ? (
+          <p role="tabpanel" aria-label="Saved" className="help">
+            This is the signature you saved last time. To sign with a new one, choose Draw or Upload.
+          </p>
+        ) : tab === "draw" ? (
           <div role="tabpanel" aria-label="Draw" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ position: "relative", height: 190, border: "1.5px solid #C7D0EC", borderRadius: 14, background: "#fff" }}>
               <canvas
@@ -270,10 +286,12 @@ export const AdoptSignature = forwardRef<HTMLDialogElement, Props>(function Adop
           </div>
         </div>
 
-        <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14.5, color: "var(--ink-2)", minHeight: 44, cursor: "pointer" }}>
-          <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} style={{ width: 20, height: 20, accentColor: "var(--blue)" }} />
-          Save this signature to my profile for next time
-        </label>
+        {tab !== "saved" && (
+          <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14.5, color: "var(--ink-2)", minHeight: 44, cursor: "pointer" }}>
+            <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} style={{ width: 20, height: 20, accentColor: "var(--blue)" }} />
+            Save this signature to my profile for next time
+          </label>
+        )}
 
         {error && (
           <p className="error-text" role="alert">
