@@ -32,13 +32,13 @@ describe.skipIf(process.env.SPONSOR_DB !== "1" || !local)("sponsor limits, count
     await table().update({ created_at: new Date(Date.now() - 86_400_000).toISOString() }).eq("tx_hash", use.txHash);
     expect(await ledger().reserve(newUse(), { documentLimit: 40, dailyLimit })).toBe("reserved");
   });
-  it("keeps the hash and fee of each payment, and never releases a paid one", async () => {
+  it("keeps the spot, hash and fee of each payment, and never releases a paid one", async () => {
     const use = newUse();
     await ledger().reserve(use, { documentLimit: 40, dailyLimit: ROOMY });
     await ledger().record(use.txHash, { sentHash: "ab".repeat(32), fee: 182826n, ok: true });
     await ledger().release(use.txHash);
-    const { data } = await table().select("status, sent_hash, fee_stroops").eq("tx_hash", use.txHash).single();
-    expect(data).toEqual({ status: "paid", sent_hash: "ab".repeat(32), fee_stroops: 182826 });
+    const { data } = await table().select("slot, status, sent_hash, fee_stroops").eq("tx_hash", use.txHash).single();
+    expect(data).toEqual({ slot: 1, status: "paid", sent_hash: "ab".repeat(32), fee_stroops: 182826 });
   });
   it("can't be used with the public key", async () => {
     const visitor = createClient(url, process.env.SUPABASE_PUBLISHABLE_KEY ?? "none", { auth: { persistSession: false } });

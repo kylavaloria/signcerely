@@ -352,5 +352,5 @@ Every automated test in Signcerely, **312 in total**. IDs follow the order of th
 | DB-04 | Sponsor limits, counted in the database | Counts the same transaction once, also when it is sent twice at the same time | [ledger-cases.ts](../app/src/lib/sponsor/ledger-cases.ts) |
 | DB-05 | Sponsor limits, counted in the database | Gives the place back when the network never accepted the transaction | [ledger-cases.ts](../app/src/lib/sponsor/ledger-cases.ts) |
 | DB-06 | Sponsor limits, counted in the database | Doesn't count yesterday's transactions toward today | [ledger.integration.test.ts](../app/src/lib/sponsor/ledger.integration.test.ts) |
-| DB-07 | Sponsor limits, counted in the database | Keeps the hash and fee of each payment, and never releases a paid one | [ledger.integration.test.ts](../app/src/lib/sponsor/ledger.integration.test.ts) |
+| DB-07 | Sponsor limits, counted in the database | Keeps the spot, hash and fee of each payment, and never releases a paid one | [ledger.integration.test.ts](../app/src/lib/sponsor/ledger.integration.test.ts) |
 | DB-08 | Sponsor limits, counted in the database | Can't be used with the public key | [ledger.integration.test.ts](../app/src/lib/sponsor/ledger.integration.test.ts) |

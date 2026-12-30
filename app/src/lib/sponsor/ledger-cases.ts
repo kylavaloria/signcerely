@@ -8,6 +8,7 @@ export const newUse = (docId = hex()): SponsoredUse => ({
   txHash: hex(),
   kind: "call",
   docId,
+  slot: 1,
   wallet: Keypair.random().publicKey(),
 });
 export const ROOMY = 100_000;

@@ -1,5 +1,5 @@
 /** One use of the sponsor. `txHash` is the hash of the transaction the person signed, in hex. */
-export type SponsoredUse = { txHash: string; kind: "account" | "call"; docId: string; wallet: string };
+export type SponsoredUse = { txHash: string; kind: "account" | "call"; docId: string; slot: number; wallet: string };
 
 export type Limits = { documentLimit: number; dailyLimit: number };
 

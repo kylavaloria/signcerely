@@ -5,6 +5,8 @@ create table public.sponsored_transactions (
   tx_hash       text primary key check (tx_hash ~ '^[0-9a-f]{64}$'),
   kind          text not null check (kind in ('account', 'call')),
   chain_doc_id  text not null check (chain_doc_id ~ '^[0-9a-f]{64}$'),
+  -- The invited person's spot in the document, starting at 0.
+  slot          int not null check (slot between 0 and 19),
   wallet        text not null check (wallet ~ '^G[A-Z2-7]{55}$'),
   -- reserved: may be on its way. paid / failed: on the network, fee charged.
   -- released: never accepted by the network, so it doesn't count.
@@ -24,7 +26,7 @@ revoke all on public.sponsored_transactions from anon, authenticated;
 -- turns, so two of them can't both take the last place.
 -- Returns reserved, already, document-limit or daily-limit.
 create or replace function public.reserve_sponsorship(
-  p_tx_hash text, p_kind text, p_chain_doc_id text, p_wallet text, p_document_limit int, p_daily_limit int
+  p_tx_hash text, p_kind text, p_chain_doc_id text, p_slot int, p_wallet text, p_document_limit int, p_daily_limit int
 )
 returns text
 language plpgsql
@@ -48,12 +50,12 @@ begin
     return 'daily-limit';
   end if;
 
-  insert into public.sponsored_transactions (tx_hash, kind, chain_doc_id, wallet)
-  values (p_tx_hash, p_kind, p_chain_doc_id, p_wallet)
+  insert into public.sponsored_transactions (tx_hash, kind, chain_doc_id, slot, wallet)
+  values (p_tx_hash, p_kind, p_chain_doc_id, p_slot, p_wallet)
   on conflict (tx_hash) do update set status = 'reserved', created_at = clock_timestamp();
   return 'reserved';
 end;
 $$;
 
-revoke all on function public.reserve_sponsorship(text, text, text, text, int, int) from public, anon, authenticated;
-grant execute on function public.reserve_sponsorship(text, text, text, text, int, int) to service_role;
+revoke all on function public.reserve_sponsorship(text, text, text, int, text, int, int) from public, anon, authenticated;
+grant execute on function public.reserve_sponsorship(text, text, text, int, text, int, int) to service_role;

@@ -15,6 +15,7 @@ export function databaseLedger(db: SupabaseClient): SponsorLedger {
         p_tx_hash: use.txHash,
         p_kind: use.kind,
         p_chain_doc_id: use.docId,
+        p_slot: use.slot,
         p_wallet: use.wallet,
         p_document_limit: limits.documentLimit,
         p_daily_limit: limits.dailyLimit,
