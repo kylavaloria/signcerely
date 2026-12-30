@@ -161,7 +161,7 @@ export default async function SignPage({ params }: { params: Promise<{ signerId:
     <div style={{ minHeight: "100vh" }}>
       <InviteKeyCatcher signerId={signerId} locked={false} />
       {header}
-      {!completed && !iSigned && banner}
+      {a.doc.status === "pending" && !iSigned && banner}
       <PageDecor content={1320} left="pen" right="check" />
       <main style={{ maxWidth: 1320, margin: "0 auto", padding: "24px 24px 64px", display: "flex", flexDirection: "column", gap: 20 }}>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12, alignItems: "flex-end" }}>

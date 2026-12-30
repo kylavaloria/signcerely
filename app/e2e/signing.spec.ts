@@ -109,6 +109,8 @@ test("a signer can decline, and the sender is told why", async ({ browser }) => 
   await bob.page.getByRole("dialog").getByRole("button", { name: "Decline", exact: true }).click();
   await expect(bob.page.getByText("This document was declined")).toBeVisible({ timeout: 120_000 });
 
+  await expect(bob.page.getByText("Your turn to sign.")).toHaveCount(0);
+
   // Bob sees what happened, with his own reason.
   const activity = (u: User) => u.page.getByRole("region", { name: "Activity" });
   await expect(activity(bob).getByText("Bob Decliner declined")).toBeVisible();
