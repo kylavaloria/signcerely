@@ -177,16 +177,22 @@ export async function openInviteAndSignIn(signer: User, inviteUrl: string) {
   await page.waitForURL(/\/sign\/[0-9a-f-]{36}/);
 }
 
-/** Draw a signature into every box and approve it. */
-export async function signDocument(signer: User) {
+/** Draw a new signature into every box, without approving it yet. `waves` changes its shape. */
+export async function drawSignature(signer: User, waves = 1) {
   const { page } = signer;
   await page.getByRole("button", { name: "Sign here" }).first().click();
+  await page.getByRole("tab", { name: "Draw" }).click();
   const pad = page.getByLabel(/Signature drawing area/);
   const box = (await pad.boundingBox())!;
   await page.mouse.move(box.x + 40, box.y + box.height * 0.6);
   await page.mouse.down();
-  for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + 40 + i * 20, box.y + box.height * (0.6 - 0.25 * Math.sin(i / 2)), { steps: 2 });
+  for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + 40 + i * 20, box.y + box.height * (0.6 - 0.25 * Math.sin((i * waves) / 2)), { steps: 2 });
   await page.mouse.up();
   await page.getByRole("button", { name: "Use this signature" }).click();
-  await page.getByRole("button", { name: /Sign with Varial/ }).click();
+}
+
+/** Draw a signature into every box and approve it. */
+export async function signDocument(signer: User, waves = 1) {
+  await drawSignature(signer, waves);
+  await signer.page.getByRole("button", { name: /Sign with Varial/ }).click();
 }
