@@ -5,14 +5,18 @@ import { notFound, redirect } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { AlertIcon, CheckIcon, ExternalIcon } from "@/components/icons";
 import { SIGNER_COLORS } from "@/lib/doc-rules";
+import { signedPdfUrl } from "@/lib/documents";
 import { getProfile } from "@/lib/profile";
 import { getSession } from "@/lib/session";
-import { chainConfigFromEnv } from "@/lib/stellar/contract";
+import { explorerUrl } from "@/lib/stellar/explorer";
+import { formatDateTime as fmt } from "@/lib/format-date";
 import { db } from "@/lib/supabase";
+import { DocumentActivity } from "@/components/DocumentActivity";
 import { DownloadAllButton } from "@/components/DownloadAllButton";
+import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { CancelDocumentButton } from "./CancelDocumentButton";
-import { CommentToggle } from "./CommentToggle";
 import { SignerActions } from "./SignerActions";
+import { ReviewPreview } from "./review/ReviewPreview";
 import { noIndex } from "@/lib/site";
 
 export const metadata: Metadata = { title: "Document · Signcerely", robots: noIndex };
@@ -30,11 +34,6 @@ const SIGNER_STATUS: Record<string, string> = {
   signed: "Signed",
   declined: "Declined",
 };
-
-const fmt = (iso: string | null) =>
-  iso
-    ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
-    : "";
 
 export default async function DocumentPage({
   params,
@@ -55,7 +54,7 @@ export default async function DocumentPage({
     getProfile(session.wallet),
     db()
       .from("documents")
-      .select("id, title, summary, status, in_order, page_count, original_hash, chain_doc_id, create_tx_hash, sent_at, completed_at, sender_wallet, batch_id")
+      .select("id, title, summary, status, in_order, page_count, original_hash, chain_doc_id, create_tx_hash, sent_at, completed_at, sender_wallet, batch_id, final_file_path")
       .eq("id", id)
       .eq("sender_wallet", session.wallet)
       .maybeSingle(),
@@ -73,21 +72,9 @@ export default async function DocumentPage({
   const signed = (signers ?? []).filter((s) => s.status === "signed").length;
   const total = signers?.length ?? 0;
   const st = STATUS[doc.status] ?? STATUS.pending;
-  const testnet = chainConfigFromEnv().networkPassphrase.includes("Test");
-  const expert = (path: string) => `https://stellar.expert/explorer/${testnet ? "testnet" : "public"}/${path}`;
-  const nameOf = (sid: string | null) => signers?.find((s) => s.id === sid)?.invited_name ?? "";
-  const who = (sid: string | null) => <strong>{nameOf(sid)}</strong>;
-  const EVENT: Record<string, (sid: string | null) => React.ReactNode> = {
-    created: () => "Recorded on Stellar",
-    sent: () => "Sent for signing",
-    invited: (sid) => <>{who(sid)} was invited</>,
-    viewed: (sid) => <>{who(sid)} opened the document</>,
-    signed: (sid) => <>{who(sid)} signed</>,
-    declined: (sid) => <>{who(sid)} declined</>,
-    cancelled: () => "You cancelled the document",
-    completed: () => "Completed",
-    reminder_sent: (sid) => <>Reminder sent to {who(sid)}</>,
-  };
+
+  // The page still works without the preview, and the signed copy can be downloaded.
+  const previewUrl = doc.status === "completed" && doc.final_file_path ? await signedPdfUrl(doc.final_file_path).catch(() => null) : null;
 
   // Part of a bulk send: offer every finished signed copy in one zip.
   let batch: { id: string; title: string; completed: number } | null = null;
@@ -192,6 +179,8 @@ export default async function DocumentPage({
           </dl>
         </section>
 
+        {previewUrl && <ReviewPreview pdfUrl={previewUrl} pageCount={doc.page_count ?? 1} signers={[]} fields={[]} />}
+
         <section className="card" aria-labelledby="sg" style={{ boxShadow: "none" }}>
           <h2 id="sg" style={{ fontSize: 16, padding: "20px 24px 4px" }}>
             Signers
@@ -216,7 +205,7 @@ export default async function DocumentPage({
                     </p>
                   </div>
                   {s.sign_tx_hash && (
-                    <a href={expert(`tx/${s.sign_tx_hash}`)} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600, fontSize: 14, display: "inline-flex", gap: 6, alignItems: "center" }}>
+                    <a href={explorerUrl(`tx/${s.sign_tx_hash}`)} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600, fontSize: 14, display: "inline-flex", gap: 6, alignItems: "center" }}>
                       View on Stellar Expert <ExternalIcon size={14} />
                     </a>
                   )}
@@ -232,57 +221,9 @@ export default async function DocumentPage({
           </ol>
         </section>
 
-        <section className="card" aria-labelledby="act" style={{ padding: "20px 24px", boxShadow: "none", display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 id="act" style={{ fontSize: 16 }}>
-            Activity
-          </h2>
-          <ol style={{ listStyle: "none", padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
-            {(events ?? []).map((e, i) => (
-              <li key={i} style={{ display: "flex", gap: 12, fontSize: 14.5 }}>
-                <span className="help" style={{ minWidth: 170 }}>
-                  {fmt(e.created_at)}
-                </span>
-                <span style={{ flex: 1 }}>
-                  {EVENT[e.kind]?.(e.signer_id) ?? e.kind}
-                  {e.tx_hash && (
-                    <>
-                      {" · "}
-                      <a href={expert(`tx/${e.tx_hash}`)} target="_blank" rel="noopener noreferrer">
-                        transaction
-                      </a>
-                    </>
-                  )}
-                  {(e.kind === "declined" || e.kind === "cancelled") && (e.detail as { reason?: string } | null)?.reason ? (
-                    <>
-                      {" · "}
-                      <CommentToggle comment={(e.detail as { reason: string }).reason} />
-                    </>
-                  ) : null}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <DocumentActivity events={events ?? []} signers={signers ?? []} cancelledBy="You" />
 
-        <details className="card" style={{ padding: "4px 24px", boxShadow: "none" }}>
-          <summary className="disclosure">Technical details</summary>
-          <div style={{ paddingBottom: 20, display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
-            <div>
-              <p className="tag">Document fingerprint (SHA-256)</p>
-              <p className="mono" style={{ wordBreak: "break-all" }}>{doc.original_hash}</p>
-            </div>
-            <div>
-              <p className="tag">On-chain document id</p>
-              <p className="mono" style={{ wordBreak: "break-all" }}>{doc.chain_doc_id}</p>
-            </div>
-            <div>
-              <p className="tag">Contract</p>
-              <a className="mono" style={{ wordBreak: "break-all" }} href={expert(`contract/${chainConfigFromEnv().contractId}`)} target="_blank" rel="noopener noreferrer">
-                {chainConfigFromEnv().contractId}
-              </a>
-            </div>
-          </div>
-        </details>
+        <TechnicalDetails originalHash={doc.original_hash} chainDocId={doc.chain_doc_id} />
 
         {doc.status === "pending" && <CancelDocumentButton documentId={doc.id} wallet={user.wallet_address} signedCount={signed} />}
       </main>

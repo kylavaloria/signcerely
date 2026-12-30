@@ -10,7 +10,10 @@ import { loadPdf } from "@/lib/pdf";
 
 type Signer = { id: string; slot: number; name: string };
 
-/** Read-only look at the PDF with every signature box, so the sender can check placement before sending. */
+/**
+ * Read-only look at the PDF: with every signature box before sending, so the
+ * sender can check placement, or the signed copy once everyone has signed.
+ */
 export function ReviewPreview({
   pdfUrl,
   pageCount,
@@ -37,6 +40,8 @@ export function ReviewPreview({
     };
   }, [pdfUrl]);
 
+  // The signed copy has summary pages after the original ones, so count the file itself.
+  const pages = pdf?.numPages ?? pageCount;
   const signerOf = (id: string) => signers.find((s) => s.id === id);
   const onPage = fields.filter((f) => f.page === page);
   const boxPages = [...new Set(fields.map((f) => f.page))].sort((a, b) => a - b);
@@ -45,9 +50,9 @@ export function ReviewPreview({
     <div className="card" style={{ boxShadow: "none", padding: "20px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
       <p style={{ fontSize: 13, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--ink-3)" }}>Preview</p>
 
-      {pageCount > 1 && (
+      {pages > 1 && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <PageStepper page={page} pageCount={pageCount} onChange={setPage} />
+          <PageStepper page={page} pageCount={pages} onChange={setPage} />
           {boxPages.length > 0 && (
             <p style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 14.5 }}>
               <span style={{ color: "var(--ink-4)", fontWeight: 300, marginRight: 4 }}>Signature boxes on</span>
