@@ -57,7 +57,7 @@ describe("sponsor: two account creations at the same time", () => {
     const { net, charged } = network();
     const { tx, wallet } = await creation(net, Keypair.random());
     await sendAccount(net, tx, wallet);
-    expect(await sendAccount(net, tx, wallet)).toEqual({ status: "exists" });
+    expect(await sendAccount(net, tx, wallet)).toEqual({ status: "exists", unused: true });
     expect(charged()).toBe(1);
   });
 });
