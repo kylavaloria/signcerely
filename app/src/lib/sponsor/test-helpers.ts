@@ -12,6 +12,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { SponsorChain } from "./chain";
 import { ROLE_CONTRACT_ID, sponsorSettings, type SponsorSettings } from "./settings";
+import { txHash } from "./submit";
 
 /** Made-up wallets, documents and transactions for the sponsor tests. */
 
@@ -96,7 +97,9 @@ export const chain: SponsorChain = {
   document: async (docId) =>
     docId === DOC_ID ? { inviteKeys: [Keypair.random().rawPublicKey(), invite.rawPublicKey()], pending: true } : null,
   inviteMessage: async (docId, slot, wallet) => inviteMessage(docId, slot, wallet),
+  account: async (address) => (address === person.publicKey() ? null : { sequence: "7", spendable: 5_000_000_000n }),
   simulate: async () => simulation(),
+  submit: async (tx) => ({ status: "confirmed", hash: txHash(tx), fee: 300n }),
 };
 
 /** A simulation that succeeds and needs only the contract itself, unless told otherwise. */
