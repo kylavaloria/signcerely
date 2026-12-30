@@ -71,6 +71,19 @@ function readArgs(fn: SponsoredFunction, args: readonly xdr.ScVal[]) {
   };
 }
 
+/** The only permission allowed is the wallet's own, for this exact call and nothing under it. */
+function checkPermission(op: Operation.InvokeHostFunction, call: xdr.InvokeContractArgs): void {
+  const [entry] = op.auth ?? [];
+  const root = entry?.rootInvocation;
+  const ok =
+    op.auth?.length === 1 &&
+    entry.credentials.type === "sorobanCredentialsSourceAccount" &&
+    root.function.type === "sorobanAuthorizedFunctionTypeContractFn" &&
+    root.function.contractFn.toXDR("base64") === call.toXDR("base64") &&
+    root.subInvocations.length === 0;
+  if (!ok) throw new SponsorRejected("extra-permission", "This transaction asks for a permission it doesn’t need.");
+}
+
 /**
  * The wallet must have signed exactly this transaction for our network. The
  * transaction doesn't carry the network's name, but the signed hash does, so a
@@ -90,11 +103,12 @@ function checkSignature(tx: Transaction): void {
 /** Check a wallet-signed transaction without using the network. */
 export function readSignedCall(settings: SponsorSettings, signedXdr: string): SignedCall {
   const tx = parse(settings, signedXdr);
-  const { call, fn } = contractCall(settings, tx);
+  const { op, call, fn } = contractCall(settings, tx);
   const args = readArgs(fn, call.args);
   if (args.wallet !== tx.source) {
     throw new SponsorRejected("wrong-wallet", "This transaction comes from a different wallet.");
   }
+  checkPermission(op, call);
   checkSignature(tx);
   return { tx, fn, ...args };
 }

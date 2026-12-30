@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { Asset, Keypair, Networks, Operation } from "@stellar/stellar-sdk";
+import { Address, Asset, Keypair, Networks, Operation, xdr } from "@stellar/stellar-sdk";
 import { readSignedCall } from "./signed-call";
-import { DOC_ID, SLOT, callArgs, person, settings, signedCall, type CallOptions } from "./test-helpers";
+import {
+  DOC_ID,
+  SLOT,
+  callArgs,
+  hostFunction,
+  invocation,
+  person,
+  settings,
+  signedCall,
+  sourceAuth,
+  type CallOptions,
+} from "./test-helpers";
 
 const read = (fn: string, o?: CallOptions) => readSignedCall(settings, signedCall(fn, o).toXDR());
 const reason = (run: () => unknown) => {
@@ -53,5 +64,24 @@ describe("sponsor: the signed call", () => {
     const changed = signedCall("sign", { args: callArgs("sign", { slot: 2 }), signers: [] });
     changed.signatures.push(...original.signatures);
     expect(reason(() => readSignedCall(settings, changed.toXDR()))).toBe("bad-signature");
+  });
+  it("rejects permission for any other call", () => {
+    const sign = invocation(hostFunction("sign", callArgs("sign")));
+    const cancel = invocation(hostFunction("cancel", callArgs("cancel")));
+    const nested = invocation(hostFunction("sign", callArgs("sign")), [cancel]);
+    const otherWallet = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(Keypair.random().publicKey()).toScAddress(),
+          nonce: 1n,
+          signatureExpirationLedger: 1,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: sign,
+    });
+    for (const auth of [[], [sourceAuth(cancel)], [sourceAuth(nested)], [sourceAuth(sign), sourceAuth(cancel)], [otherWallet]]) {
+      expect(reason(() => read("sign", { auth }))).toBe("extra-permission");
+    }
   });
 });
