@@ -1,6 +1,7 @@
 import {
   Address,
   FeeBumpTransaction,
+  Keypair,
   TransactionBuilder,
   type Operation,
   type Transaction,
@@ -70,6 +71,22 @@ function readArgs(fn: SponsoredFunction, args: readonly xdr.ScVal[]) {
   };
 }
 
+/**
+ * The wallet must have signed exactly this transaction for our network. The
+ * transaction doesn't carry the network's name, but the signed hash does, so a
+ * transaction for another network fails here too.
+ */
+function checkSignature(tx: Transaction): void {
+  const [signature] = tx.signatures;
+  let valid = false;
+  try {
+    valid = tx.signatures.length === 1 && Keypair.fromPublicKey(tx.source).verify(tx.hash(), signature.signature.toBytes());
+  } catch {
+    // A malformed signature is just an invalid one.
+  }
+  if (!valid) throw new SponsorRejected("bad-signature", "The wallet’s signature isn’t valid for this transaction.");
+}
+
 /** Check a wallet-signed transaction without using the network. */
 export function readSignedCall(settings: SponsorSettings, signedXdr: string): SignedCall {
   const tx = parse(settings, signedXdr);
@@ -78,5 +95,6 @@ export function readSignedCall(settings: SponsorSettings, signedXdr: string): Si
   if (args.wallet !== tx.source) {
     throw new SponsorRejected("wrong-wallet", "This transaction comes from a different wallet.");
   }
+  checkSignature(tx);
   return { tx, fn, ...args };
 }
