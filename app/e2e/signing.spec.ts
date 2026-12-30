@@ -12,7 +12,7 @@ test("signers sign one after another, everyone gets the signed copy, and it veri
 
   await signIn(alice);
   await expect(alice.page).toHaveURL(/\/dashboard/);
-  await sendDocument(alice, { title, summary: "One year lease", signers: [bob, carol], inOrder: true });
+  const id = await sendDocument(alice, { title, summary: "One year lease", signers: [bob, carol], inOrder: true });
 
   // Only the first signer is invited at first.
   const invite = await waitForMail(bob.email, /invited you to sign/);
@@ -52,6 +52,11 @@ test("signers sign one after another, everyone gets the signed copy, and it veri
   // Alice sees it too, sent by her.
   await alice.page.goto("/dashboard?view=closed");
   await expect(alice.page.locator("article", { hasText: title }).getByText("You", { exact: true })).toBeVisible();
+
+  // Her document page previews the signed copy, including its summary page.
+  await alice.page.goto(`/documents/${id}`);
+  await expect(alice.page.getByRole("img", { name: "Page 1" })).toBeVisible();
+  await expect(alice.page.getByText("of 3", { exact: true })).toBeVisible();
 });
 
 test("only the invited person can open and sign their invite", async ({ browser }) => {
@@ -104,9 +109,21 @@ test("a signer can decline, and the sender is told why", async ({ browser }) => 
   await bob.page.getByRole("dialog").getByRole("button", { name: "Decline", exact: true }).click();
   await expect(bob.page.getByText("This document was declined")).toBeVisible({ timeout: 120_000 });
 
+  // Bob sees what happened, with his own reason.
+  const activity = (u: User) => u.page.getByRole("region", { name: "Activity" });
+  await expect(activity(bob).getByText("Bob Decliner declined")).toBeVisible();
+  await activity(bob).getByRole("button", { name: "See comment" }).click();
+  await expect(activity(bob).getByText("The dates are wrong")).toBeVisible();
+  await bob.page.getByText("Technical details").click();
+  await expect(bob.page.getByText("On-chain document id")).toBeVisible();
+
   const notice = await waitForMail(alice.email, /declined to sign/);
   expect(notice.text).toContain("The dates are wrong");
-  await waitForMail(carol.email, /invited you to sign/); // Carol was invited, but no one else can sign now
+
+  // Carol was invited, but no one else can sign now. She sees the decline, not the reason.
+  await openInviteAndSignIn(carol, linkIn(await waitForMail(carol.email, /invited you to sign/), "/sign/"));
+  await expect(activity(carol).getByText("Bob Decliner declined")).toBeVisible();
+  await expect(activity(carol).getByRole("button", { name: "See comment" })).toHaveCount(0);
 
   await alice.page.goto("/dashboard?view=closed");
   const card = alice.page.locator("article", { hasText: title });
