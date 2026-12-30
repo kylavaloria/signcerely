@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Asset, Keypair, Operation } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Networks, Operation } from "@stellar/stellar-sdk";
 import { readSignedCall } from "./signed-call";
 import { DOC_ID, SLOT, callArgs, person, settings, signedCall, type CallOptions } from "./test-helpers";
 
@@ -38,5 +38,20 @@ describe("sponsor: the signed call", () => {
   });
   it("rejects text that isn't a transaction", () => {
     expect(reason(() => readSignedCall(settings, "not a transaction"))).toBe("unreadable");
+  });
+  it("rejects a transaction signed for another network", () => {
+    expect(reason(() => read("sign", { network: Networks.PUBLIC }))).toBe("bad-signature");
+  });
+  it("rejects a missing, extra or someone else's signature", () => {
+    const other = Keypair.random();
+    for (const signers of [[], [other], [person, other]]) {
+      expect(reason(() => read("sign", { signers }))).toBe("bad-signature");
+    }
+  });
+  it("rejects a transaction changed after it was signed", () => {
+    const original = signedCall("sign");
+    const changed = signedCall("sign", { args: callArgs("sign", { slot: 2 }), signers: [] });
+    changed.signatures.push(...original.signatures);
+    expect(reason(() => readSignedCall(settings, changed.toXDR()))).toBe("bad-signature");
   });
 });
