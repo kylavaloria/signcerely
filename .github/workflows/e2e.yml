@@ -85,6 +85,14 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
         working-directory: app
+      - name: Sponsor limits against the database
+        working-directory: app
+        env:
+          SPONSOR_DB: "1"
+          SUPABASE_URL: ${{ steps.supabase.outputs.url }}
+          SUPABASE_SECRET_KEY: ${{ steps.supabase.outputs.secret }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ steps.supabase.outputs.publishable }}
+        run: npx vitest run src/lib/sponsor/ledger.integration.test.ts --reporter=verbose
       - run: npx playwright install --with-deps chromium
         working-directory: app
       - name: Build the app in test mode
