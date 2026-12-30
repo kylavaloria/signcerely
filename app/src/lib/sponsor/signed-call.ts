@@ -1,21 +1,11 @@
-import {
-  Address,
-  FeeBumpTransaction,
-  Keypair,
-  TransactionBuilder,
-  type Operation,
-  type Transaction,
-  type xdr,
-} from "@stellar/stellar-sdk";
+import { Address, type Operation, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { SponsorRejected } from "./rejected.ts";
 import type { SponsorSettings } from "./settings.ts";
+import { checkExpiry, checkSignature, readTransaction } from "./signed-tx.ts";
 
 /** The contract functions the sponsor pays for, with how many arguments each takes. */
 const FUNCTIONS = { approve: 4, sign: 6, decline: 4 } as const;
 export type SponsoredFunction = keyof typeof FUNCTIONS;
-
-/** Longest time a transaction may stay valid, in seconds. The app itself uses 5 to 30 minutes. */
-const MAX_VALID_FOR = 60 * 60;
 
 /** A signed transaction that passed every check that needs no network. */
 export type SignedCall = {
@@ -28,17 +18,6 @@ export type SignedCall = {
 };
 
 const notAllowed = () => new SponsorRejected("not-allowed", "Only approving, signing or declining a document can be sponsored.");
-
-function parse(settings: SponsorSettings, signedXdr: string): Transaction {
-  let tx: Transaction | FeeBumpTransaction;
-  try {
-    tx = TransactionBuilder.fromXDR(signedXdr, settings.networkPassphrase);
-  } catch {
-    throw new SponsorRejected("unreadable", "The transaction couldn’t be read.");
-  }
-  if (tx instanceof FeeBumpTransaction) throw notAllowed();
-  return tx;
-}
 
 /** The one contract call in the transaction. Anything else is refused. */
 function contractCall(settings: SponsorSettings, tx: Transaction) {
@@ -74,14 +53,6 @@ function readArgs(fn: SponsoredFunction, args: readonly xdr.ScVal[]) {
   };
 }
 
-function checkExpiry(tx: Transaction, now: Date): void {
-  const expires = Number(tx.timeBounds?.maxTime ?? 0);
-  const left = expires - now.getTime() / 1000;
-  if (!expires || left <= 0 || left > MAX_VALID_FOR) {
-    throw new SponsorRejected("expired", "This transaction has expired or has no valid expiry. Please try again.");
-  }
-}
-
 /** The only permission allowed is the wallet's own, for this exact call and nothing under it. */
 function checkPermission(op: Operation.InvokeHostFunction, call: xdr.InvokeContractArgs): void {
   const [entry] = op.auth ?? [];
@@ -95,25 +66,10 @@ function checkPermission(op: Operation.InvokeHostFunction, call: xdr.InvokeContr
   if (!ok) throw new SponsorRejected("extra-permission", "This transaction asks for a permission it doesn’t need.");
 }
 
-/**
- * The wallet must have signed exactly this transaction for our network. The
- * transaction doesn't carry the network's name, but the signed hash does, so a
- * transaction for another network fails here too.
- */
-function checkSignature(tx: Transaction): void {
-  const [signature] = tx.signatures;
-  let valid = false;
-  try {
-    valid = tx.signatures.length === 1 && Keypair.fromPublicKey(tx.source).verify(tx.hash(), signature.signature.toBytes());
-  } catch {
-    // A malformed signature is just an invalid one.
-  }
-  if (!valid) throw new SponsorRejected("bad-signature", "The wallet’s signature isn’t valid for this transaction.");
-}
-
 /** Check a wallet-signed transaction without using the network. */
 export function readSignedCall(settings: SponsorSettings, signedXdr: string, now = new Date()): SignedCall {
-  const tx = parse(settings, signedXdr);
+  const tx = readTransaction(settings, signedXdr);
+  if (!tx) throw notAllowed();
   const { op, call, fn } = contractCall(settings, tx);
   const args = readArgs(fn, call.args);
   if (args.wallet !== tx.source) {
@@ -121,6 +77,6 @@ export function readSignedCall(settings: SponsorSettings, signedXdr: string, now
   }
   checkExpiry(tx, now);
   checkPermission(op, call);
-  checkSignature(tx);
+  checkSignature(tx, args.wallet);
   return { tx, fn, ...args };
 }
