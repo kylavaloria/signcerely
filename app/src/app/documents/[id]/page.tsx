@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { SiteHeader } from "@/components/SiteHeader";
 import { AlertIcon, CheckIcon, ExternalIcon } from "@/components/icons";
 import { SIGNER_COLORS } from "@/lib/doc-rules";
+import { signedPdfUrl } from "@/lib/documents";
 import { getProfile } from "@/lib/profile";
 import { getSession } from "@/lib/session";
 import { explorerUrl } from "@/lib/stellar/explorer";
@@ -15,6 +16,7 @@ import { DownloadAllButton } from "@/components/DownloadAllButton";
 import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { CancelDocumentButton } from "./CancelDocumentButton";
 import { SignerActions } from "./SignerActions";
+import { ReviewPreview } from "./review/ReviewPreview";
 import { noIndex } from "@/lib/site";
 
 export const metadata: Metadata = { title: "Document · Signcerely", robots: noIndex };
@@ -52,7 +54,7 @@ export default async function DocumentPage({
     getProfile(session.wallet),
     db()
       .from("documents")
-      .select("id, title, summary, status, in_order, page_count, original_hash, chain_doc_id, create_tx_hash, sent_at, completed_at, sender_wallet, batch_id")
+      .select("id, title, summary, status, in_order, page_count, original_hash, chain_doc_id, create_tx_hash, sent_at, completed_at, sender_wallet, batch_id, final_file_path")
       .eq("id", id)
       .eq("sender_wallet", session.wallet)
       .maybeSingle(),
@@ -70,6 +72,9 @@ export default async function DocumentPage({
   const signed = (signers ?? []).filter((s) => s.status === "signed").length;
   const total = signers?.length ?? 0;
   const st = STATUS[doc.status] ?? STATUS.pending;
+
+  // The page still works without the preview, and the signed copy can be downloaded.
+  const previewUrl = doc.status === "completed" && doc.final_file_path ? await signedPdfUrl(doc.final_file_path).catch(() => null) : null;
 
   // Part of a bulk send: offer every finished signed copy in one zip.
   let batch: { id: string; title: string; completed: number } | null = null;
@@ -173,6 +178,8 @@ export default async function DocumentPage({
             )}
           </dl>
         </section>
+
+        {previewUrl && <ReviewPreview pdfUrl={previewUrl} pageCount={doc.page_count ?? 1} signers={[]} fields={[]} />}
 
         <section className="card" aria-labelledby="sg" style={{ boxShadow: "none" }}>
           <h2 id="sg" style={{ fontSize: 16, padding: "20px 24px 4px" }}>
