@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { Asset, Keypair, Operation } from "@stellar/stellar-sdk";
+import { readSignedCall } from "./signed-call";
+import { DOC_ID, SLOT, callArgs, person, settings, signedCall, type CallOptions } from "./test-helpers";
+
+const read = (fn: string, o?: CallOptions) => readSignedCall(settings, signedCall(fn, o).toXDR());
+const reason = (run: () => unknown) => {
+  try {
+    run();
+  } catch (e) {
+    return (e as { reason?: string }).reason ?? String(e);
+  }
+  return "accepted";
+};
+
+describe("sponsor: the signed call", () => {
+  it.each(["approve", "sign", "decline"])("accepts a valid %s", (fn) => {
+    expect(read(fn)).toMatchObject({ fn, wallet: person.publicKey(), docId: DOC_ID, slot: SLOT });
+  });
+  it("rejects create, cancel and any other function", () => {
+    for (const fn of ["create", "cancel", "get_document", "toString"]) expect(reason(() => read(fn))).toBe("not-allowed");
+  });
+  it("rejects another contract", () => {
+    const contract = "CDS3E7DNMFRC6XOJXK3F5ID32Y36RGR3PAXKZOR3NC3AYSERIO2XQ4ZV";
+    expect(reason(() => read("sign", { contract }))).toBe("not-allowed");
+  });
+  it("rejects extra operations", () => {
+    const pay = Operation.payment({ destination: person.publicKey(), asset: Asset.native(), amount: "1" });
+    expect(reason(() => read("sign", { extra: [pay] }))).toBe("not-allowed");
+  });
+  it("rejects a call with missing or extra arguments", () => {
+    expect(reason(() => read("sign", { args: callArgs("approve") }))).toBe("not-allowed");
+    expect(reason(() => read("approve", { args: callArgs("sign") }))).toBe("not-allowed");
+  });
+  it("rejects a call that names a different wallet than its sender", () => {
+    const args = callArgs("sign", { wallet: Keypair.random().publicKey() });
+    expect(reason(() => read("sign", { args }))).toBe("wrong-wallet");
+  });
+  it("rejects text that isn't a transaction", () => {
+    expect(reason(() => readSignedCall(settings, "not a transaction"))).toBe("unreadable");
+  });
+});
